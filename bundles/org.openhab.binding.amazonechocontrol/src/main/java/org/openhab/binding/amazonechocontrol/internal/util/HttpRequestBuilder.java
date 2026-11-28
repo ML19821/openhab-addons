@@ -122,7 +122,6 @@ public class HttpRequestBuilder {
         Request request = httpClient.newRequest(uri).method(params.method());
         request.timeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         request.header(ACCEPT_LANGUAGE, customHeader(params, ACCEPT_LANGUAGE).orElse("en-US"));
-        request.header("DNT", "1");
         request.header("Upgrade-Insecure-Requests", "1");
         request.agent(customHeader(params, USER_AGENT).orElse(userAgent));
         params.customHeaders().entrySet().stream()
