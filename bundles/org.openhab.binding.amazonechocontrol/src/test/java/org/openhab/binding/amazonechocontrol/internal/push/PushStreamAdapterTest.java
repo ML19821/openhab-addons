@@ -16,6 +16,7 @@ import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -94,6 +95,19 @@ public class PushStreamAdapterTest {
                 headersFrame("application/json"));
 
         verify(newStream).demand();
+    }
+
+    @Test
+    public void theLastDataFrameDemandsNoFurtherData() {
+        clearInvocations(stream);
+
+        sendData(MESSAGE_PART);
+        verify(stream).demand();
+
+        sendLastData(MESSAGE_PART);
+        verify(stream).demand();
+        assertThat(receivedUpdates, hasSize(2));
+        assertThat(releasedFrames.get(), is(2));
     }
 
     @Test
@@ -271,8 +285,16 @@ public class PushStreamAdapterTest {
         sendData(content.getBytes(StandardCharsets.UTF_8));
     }
 
+    private void sendLastData(String content) {
+        sendFrame(new DataFrame(1, ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8)), true));
+    }
+
     private void sendData(byte[] content) {
-        Stream.Data data = new Stream.Data(new DataFrame(1, ByteBuffer.wrap(content), false)) {
+        sendFrame(new DataFrame(1, ByteBuffer.wrap(content), false));
+    }
+
+    private void sendFrame(DataFrame frame) {
+        Stream.Data data = new Stream.Data(frame) {
             @Override
             public boolean release() {
                 releasedFrames.incrementAndGet();
