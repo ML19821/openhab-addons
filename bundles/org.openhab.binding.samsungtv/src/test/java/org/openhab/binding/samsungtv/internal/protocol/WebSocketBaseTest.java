@@ -70,7 +70,11 @@ public class WebSocketBaseTest {
         when(webSocketFactory.createWebSocketClient(anyString(), any())).thenReturn(client);
         when(handler.getWebSocketFactory()).thenReturn(webSocketFactory);
         ScheduledExecutorService scheduler = mock(ScheduledExecutorService.class);
-        doAnswer(invocation -> queued.add(invocation.getArgument(0))).when(scheduler).execute(any());
+        doAnswer(invocation -> {
+            queued.add(invocation.getArgument(0));
+            return mock(ScheduledFuture.class);
+        }).when(scheduler).schedule(any(Runnable.class), eq((long) WebSocketBase.UPGRADE_RETRY_DELAY_SECONDS),
+                eq(TimeUnit.SECONDS));
         doReturn(mock(ScheduledFuture.class)).when(scheduler).scheduleWithFixedDelay(any(), anyLong(), anyLong(),
                 any());
         when(handler.getScheduler()).thenReturn(scheduler);
@@ -109,6 +113,17 @@ public class WebSocketBaseTest {
         assertEquals(2, requests.size());
 
         failUpgrade(1);
+        assertEquals(2, requests.size());
+    }
+
+    @Test
+    public void connectBeforeTheRetryReplacesIt() throws Exception {
+        webSocketRemote.connect(REMOTE_URI);
+        upgrades.get(0).completeExceptionally(new TimeoutException());
+        assertEquals(1, requests.size());
+
+        webSocketRemote.connect(REMOTE_URI);
+        runQueued();
         assertEquals(2, requests.size());
     }
 
