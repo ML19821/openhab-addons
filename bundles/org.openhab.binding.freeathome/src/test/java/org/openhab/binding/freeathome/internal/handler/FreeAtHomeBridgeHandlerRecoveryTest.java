@@ -16,10 +16,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.openhab.binding.freeathome.internal.FreeAtHomeBindingConstants.BRIDGE_TYPE_UID;
 
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Objects;
@@ -39,6 +41,7 @@ import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.util.Callback;
 import org.eclipse.jetty.websocket.api.Session;
+import org.eclipse.jetty.websocket.api.StatusCode;
 import org.eclipse.jetty.websocket.server.WebSocketUpgradeHandler;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -102,6 +105,16 @@ public class FreeAtHomeBridgeHandlerRecoveryTest {
     }
 
     @Test
+    @SuppressWarnings("null")
+    public void gatewayIsNotOnlineBeforeItReceivesEvents() throws Exception {
+        sysAp.upgradeStatus = FakeSysAp.UNANSWERED;
+        initializeGateway();
+        sysAp.awaitUnansweredUpgrade();
+
+        verify(callback, never()).statusUpdated(any(), argThat(info -> info.getStatus() == ThingStatus.ONLINE));
+    }
+
+    @Test
     public void sysApThatStartsLaterIsFound() throws Exception {
         sysAp.disconnect();
         initializeGateway();
@@ -120,6 +133,21 @@ public class FreeAtHomeBridgeHandlerRecoveryTest {
         sysAp.awaitConnection().disconnect();
 
         sysAp.awaitConnection();
+    }
+
+    @Test
+    public void connectionClosedWithoutAnErrorIsReported() throws Exception {
+        initializeGateway();
+        Session connection = sysAp.awaitConnection();
+        sysAp.awaitPing();
+        clearInvocations(callback);
+
+        connection.close(StatusCode.NORMAL, "restart", org.eclipse.jetty.websocket.api.Callback.NOOP);
+
+        awaitStatus(ThingStatus.OFFLINE, WEBSOCKET_FAILED);
+        clearInvocations(callback);
+        sysAp.awaitConnection();
+        awaitStatus(ThingStatus.ONLINE, null);
     }
 
     @Test
@@ -191,6 +219,7 @@ public class FreeAtHomeBridgeHandlerRecoveryTest {
         private final Server server = new Server();
         private final ServerConnector connector = new ServerConnector(server);
         private final BlockingQueue<Session> connections = new LinkedBlockingQueue<>();
+        private final CountDownLatch pinged = new CountDownLatch(1);
         private final CountDownLatch upgradeLeftUnanswered = new CountDownLatch(1);
         private final CountDownLatch stopped = new CountDownLatch(1);
         private volatile int restStatus = HttpStatus.OK_200;
@@ -211,7 +240,7 @@ public class FreeAtHomeBridgeHandlerRecoveryTest {
                             Response.writeError(request, response, callback, upgradeStatus);
                             return null;
                         }
-                        return new Connection(connections);
+                        return new Connection(connections, pinged);
                     }));
             upgradeHandler.setHandler(new Handler.Abstract() {
                 @Override
@@ -257,6 +286,10 @@ public class FreeAtHomeBridgeHandlerRecoveryTest {
             return Objects.requireNonNull(connections.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS),
                     "The gateway did not open a WebSocket connection");
         }
+
+        void awaitPing() throws InterruptedException {
+            assertTrue(pinged.await(TIMEOUT_SECONDS, TimeUnit.SECONDS), "The gateway does not monitor the connection");
+        }
     }
 
     /**
@@ -264,9 +297,11 @@ public class FreeAtHomeBridgeHandlerRecoveryTest {
      */
     public static class Connection implements Session.Listener.AutoDemanding {
         private final BlockingQueue<Session> connections;
+        private final CountDownLatch pinged;
 
-        Connection(BlockingQueue<Session> connections) {
+        Connection(BlockingQueue<Session> connections, CountDownLatch pinged) {
             this.connections = connections;
+            this.pinged = pinged;
         }
 
         @Override
@@ -274,6 +309,11 @@ public class FreeAtHomeBridgeHandlerRecoveryTest {
             if (session != null) {
                 connections.add(session);
             }
+        }
+
+        @Override
+        public void onWebSocketPing(@Nullable ByteBuffer payload) {
+            pinged.countDown();
         }
     }
 }

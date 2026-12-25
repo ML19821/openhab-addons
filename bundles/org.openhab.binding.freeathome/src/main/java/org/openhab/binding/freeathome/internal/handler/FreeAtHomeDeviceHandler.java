@@ -96,6 +96,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
 
     private volatile boolean disposed = false;
     private boolean deviceRead = false;
+    private boolean unresponsive = false;
     private long initializationGeneration = 0;
     private @Nullable Future<?> initializeJob;
     private final Object initializeLock = new Object();
@@ -137,11 +138,8 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
         cancelInitializeJob();
     }
 
-    /**
-     * A command sets the thing ONLINE without reading its values, so the status alone does not tell.
-     */
     private void initializeAgainIfNeeded() {
-        if (!deviceRead || getThing().getStatus() != ThingStatus.ONLINE) {
+        if (getThing().getStatus() != ThingStatus.ONLINE) {
             initialize();
         }
     }
@@ -208,6 +206,13 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             return;
         }
 
+        synchronized (initializeLock) {
+            if (!isCurrentRun(generation)) {
+                return;
+            }
+            bridgeHandler.forgetReceivedUnresponsiveFlag(locDeviceId);
+        }
+
         try {
             FreeAtHomeDeviceDescription description = bridgeHandler.getFreeatHomeDeviceDescription(locDeviceId);
 
@@ -219,8 +224,9 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
                 updateChannels();
                 addSceneChannels();
                 bridgeHandler.registerDeviceStateListener(description.getDeviceId(), this);
+                unresponsive = bridgeHandler.isUnresponsive(description);
                 deviceRead = true;
-                updateStatus(ThingStatus.ONLINE);
+                updateReachableStatus();
             }
             refreshLinkedChannels(generation);
 
@@ -388,7 +394,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
         }
 
         if (freeAtHomeBridge != null) {
-            updateStatus(ThingStatus.ONLINE);
+            updateReachableStatus();
         } else {
             updateStatus(ThingStatusDetail.OFFLINE.CONFIGURATION_ERROR, "@text/conf-error.invalid-bridge");
             return;
@@ -430,6 +436,37 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             }
             outdateInitialization();
             updateStatus(ThingStatusDetail.OFFLINE.GONE);
+        }
+    }
+
+    @Override
+    public void onDeviceUnresponsiveChanged(boolean unresponsive) {
+        synchronized (initializeLock) {
+            if (disposed || (deviceRead && this.unresponsive == unresponsive)) {
+                return;
+            }
+            this.unresponsive = unresponsive;
+
+            ThingStatusInfo statusInfo = getThing().getStatusInfo();
+            boolean communicationFailed = statusInfo.getStatusDetail() == ThingStatusDetail.COMMUNICATION_ERROR;
+            if (communicationFailed && !deviceRead) {
+                initialize();
+            } else if (communicationFailed || statusInfo.getStatus() == ThingStatus.ONLINE) {
+                updateReachableStatus();
+            }
+        }
+    }
+
+    private void updateReachableStatus() {
+        synchronized (initializeLock) {
+            if (!deviceRead) {
+                return;
+            }
+            if (unresponsive) {
+                updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.device-unresponsive");
+            } else {
+                updateStatus(ThingStatus.ONLINE);
+            }
         }
     }
 
@@ -549,7 +586,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             freeAtHomeBridge.setDatapoint(device.getDeviceId(), inputDatapoint.channelId,
                     inputDatapoint.getDatapointId(), valueString);
 
-            updateStatus(ThingStatus.ONLINE);
+            updateReachableStatus();
 
             logger.debug("Handle feedback for virtual device {} - at channel {} - value {}", device.getDeviceId(),
                     channelUID.getAsString(), valueString);
