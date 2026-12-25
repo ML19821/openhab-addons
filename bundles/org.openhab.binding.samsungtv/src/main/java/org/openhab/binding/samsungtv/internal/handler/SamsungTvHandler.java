@@ -35,9 +35,11 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.client.HttpClient;
 import org.jupnp.UpnpService;
+import org.jupnp.model.message.header.UDADeviceTypeHeader;
 import org.jupnp.model.meta.Device;
 import org.jupnp.model.meta.LocalDevice;
 import org.jupnp.model.meta.RemoteDevice;
+import org.jupnp.model.types.UDADeviceType;
 import org.jupnp.registry.Registry;
 import org.jupnp.registry.RegistryListener;
 import org.openhab.binding.samsungtv.internal.Utils;
@@ -99,6 +101,8 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
 
     // time to wait before asking for another IP Control token after a failed attempt
     private static final long IP_CONTROL_PAIRING_HOLDOFF_MS = TimeUnit.MINUTES.toMillis(5);
+
+    private static final int MEDIA_RENDERER_SEARCH_SECONDS = 1;
 
     private static final long POWER_CHECK_DELAY_MS = TimeUnit.SECONDS.toMillis(2);
 
@@ -1011,11 +1015,13 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
         logger.debug("{}: Check and create missing services", host);
 
         boolean isOnline = false;
+        boolean isAnnounced = false;
 
         // UPnP services
         for (Device<?, ?, ?> device : upnpService.getRegistry().getDevices()) {
             RemoteDevice rdevice = (RemoteDevice) device;
             if (host.equals(Utils.getHost(rdevice))) {
+                isAnnounced = true;
                 setModelName(Utils.getModelName(rdevice));
                 isOnline = createService(Utils.getType(rdevice), Utils.getUdn(rdevice)) || isOnline;
             }
@@ -1038,6 +1044,21 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
         } else {
             setUnavailable();
         }
+
+        if (isAnnounced && findServiceInstance(MediaRendererService.SERVICE_NAME).isEmpty()) {
+            searchMediaRenderer();
+        }
+    }
+
+    /**
+     * jUPnP drops a device if its description cannot be read, e.g. while the address of a waking TV is still being
+     * resolved, and the TV may not announce it again for a long time.
+     */
+    private void searchMediaRenderer() {
+        logger.debug("{}: MediaRenderer is missing, searching for it", host);
+        upnpService.getControlPoint().search(
+                new UDADeviceTypeHeader(new UDADeviceType(MediaRendererService.SERVICE_NAME)),
+                MEDIA_RENDERER_SEARCH_SECONDS);
     }
 
     /**
