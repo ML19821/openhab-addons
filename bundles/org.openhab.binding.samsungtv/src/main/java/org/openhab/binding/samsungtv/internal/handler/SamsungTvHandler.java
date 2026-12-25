@@ -103,6 +103,7 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
     private static final long IP_CONTROL_PAIRING_HOLDOFF_MS = TimeUnit.MINUTES.toMillis(5);
 
     private static final int MEDIA_RENDERER_SEARCH_SECONDS = 1;
+    private static final long MEDIA_RENDERER_SEARCH_DELAY_MS = TimeUnit.SECONDS.toMillis(2);
 
     private static final long POWER_CHECK_DELAY_MS = TimeUnit.SECONDS.toMillis(2);
 
@@ -146,6 +147,9 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
     private final PowerCheck powerCheck = new PowerCheck(this,
             check -> scheduler.schedule(check, POWER_CHECK_DELAY_MS, TimeUnit.MILLISECONDS), this::awaitsPowerOn,
             this::hasArtMode, this::isTvWithoutArtModeReportedOn, this::poweredOn);
+    private final MediaRendererSearch mediaRendererSearch = new MediaRendererSearch(
+            search -> scheduler.schedule(search, MEDIA_RENDERER_SEARCH_DELAY_MS, TimeUnit.MILLISECONDS),
+            this::isMediaRendererMissing, this::searchMediaRenderer);
 
     /** Description of the json returned for the information endpoint */
     @NonNullByDefault({})
@@ -1015,13 +1019,11 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
         logger.debug("{}: Check and create missing services", host);
 
         boolean isOnline = false;
-        boolean isAnnounced = false;
 
         // UPnP services
         for (Device<?, ?, ?> device : upnpService.getRegistry().getDevices()) {
             RemoteDevice rdevice = (RemoteDevice) device;
             if (host.equals(Utils.getHost(rdevice))) {
-                isAnnounced = true;
                 setModelName(Utils.getModelName(rdevice));
                 isOnline = createService(Utils.getType(rdevice), Utils.getUdn(rdevice)) || isOnline;
             }
@@ -1045,15 +1047,14 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
             setUnavailable();
         }
 
-        if (isAnnounced && findServiceInstance(MediaRendererService.SERVICE_NAME).isEmpty()) {
-            searchMediaRenderer();
-        }
+        mediaRendererSearch.devicesChecked();
     }
 
-    /**
-     * jUPnP drops a device if its description cannot be read, e.g. while the address of a waking TV is still being
-     * resolved, and the TV may not announce it again for a long time.
-     */
+    boolean isMediaRendererMissing() {
+        return !disposed && findServiceInstance(MediaRendererService.SERVICE_NAME).isEmpty() && upnpService
+                .getRegistry().getRemoteDevices().stream().anyMatch(device -> host.equals(Utils.getHost(device)));
+    }
+
     private void searchMediaRenderer() {
         logger.debug("{}: MediaRenderer is missing, searching for it", host);
         upnpService.getControlPoint().search(

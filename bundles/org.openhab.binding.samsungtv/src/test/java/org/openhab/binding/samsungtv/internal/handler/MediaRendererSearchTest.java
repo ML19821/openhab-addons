@@ -12,21 +12,25 @@
  */
 package org.openhab.binding.samsungtv.internal.handler;
 
+import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import java.net.URI;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jetty.client.HttpClient;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.jupnp.UpnpService;
 import org.jupnp.model.message.header.UDADeviceTypeHeader;
-import org.jupnp.model.meta.Device;
 import org.jupnp.model.meta.RemoteDevice;
+import org.jupnp.registry.Registry;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.io.net.http.WebSocketFactory;
 import org.openhab.core.io.transport.upnp.UpnpIOService;
@@ -38,7 +42,7 @@ import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.ThingHandlerCallback;
 
 /**
- * Tests that {@link SamsungTvHandler} searches for a missing MediaRenderer
+ * Tests for {@link MediaRendererSearch} and its use in {@link SamsungTvHandler}
  *
  * @author Martin Littkovsky - Initial contribution
  */
@@ -47,6 +51,12 @@ public class MediaRendererSearchTest {
 
     private static final String TV = "192.0.2.1";
     private static final String OTHER_HOST = "192.0.2.2";
+
+    private final Queue<Runnable> queuedSearches = new ArrayDeque<>();
+    private boolean missing = true;
+    private int searches = 0;
+    private final MediaRendererSearch mediaRendererSearch = new MediaRendererSearch(queuedSearches::add, () -> missing,
+            () -> searches++);
 
     private final UpnpService upnpService = mock(UpnpService.class, RETURNS_DEEP_STUBS);
     private final Thing thing = mock(Thing.class);
@@ -65,46 +75,86 @@ public class MediaRendererSearchTest {
         handler.initialized = true;
     }
 
-    private RemoteDevice device(String host, String type) {
-        RemoteDevice device = mock(RemoteDevice.class, RETURNS_DEEP_STUBS);
-        try {
-            when(device.getIdentity().getDescriptorURL()).thenReturn(URI.create("http://" + host + ":9197/").toURL());
-        } catch (java.net.MalformedURLException e) {
-            throw new IllegalArgumentException(e);
+    @AfterEach
+    public void tearDown() {
+        handler.dispose();
+    }
+
+    private void runQueuedSearches() {
+        while (!queuedSearches.isEmpty()) {
+            queuedSearches.remove().run();
         }
+    }
+
+    private void register(String host, String type) throws Exception {
+        RemoteDevice device = mock(RemoteDevice.class, RETURNS_DEEP_STUBS);
+        when(device.getIdentity().getDescriptorURL()).thenReturn(URI.create("http://" + host + ":9197/").toURL());
         when(device.getIdentity().getUdn().getIdentifierString()).thenReturn(type);
         when(device.getDetails().getModelDetails().getModelName()).thenReturn("QE65Q80TATXXH");
         when(device.getType().getType()).thenReturn(type);
-        return device;
+        Registry registry = upnpService.getRegistry();
+        doReturn(List.of(device)).when(registry).getDevices();
+        doReturn(List.of(device)).when(registry).getRemoteDevices();
+        handler.remoteDeviceAdded(registry, device);
     }
 
-    private void announce(RemoteDevice device) {
-        when(upnpService.getRegistry().getDevices()).thenReturn(List.<Device> of(device));
-        handler.remoteDeviceAdded(upnpService.getRegistry(), device);
+    @Test
+    public void burstOfDevicesGivesOneSearch() {
+        mediaRendererSearch.devicesChecked();
+        mediaRendererSearch.devicesChecked();
+        runQueuedSearches();
+        assertEquals(1, searches);
     }
 
-    private void verifySearches(int count) {
-        verify(upnpService.getControlPoint(), times(count))
+    @Test
+    public void mediaRendererFoundBeforeTheQueuedSearchRunsIsNotSearchedFor() {
+        mediaRendererSearch.devicesChecked();
+        missing = false;
+        runQueuedSearches();
+        assertEquals(0, searches);
+    }
+
+    @Test
+    public void deviceAfterASearchSearchesAgain() {
+        mediaRendererSearch.devicesChecked();
+        runQueuedSearches();
+        mediaRendererSearch.devicesChecked();
+        runQueuedSearches();
+        assertEquals(2, searches);
+    }
+
+    @Test
+    public void nothingIsQueuedWhileTheMediaRendererIsKnown() {
+        missing = false;
+        mediaRendererSearch.devicesChecked();
+        assertTrue(queuedSearches.isEmpty());
+    }
+
+    @Test
+    public void otherDeviceOfTheTvSearchesForTheMediaRenderer() throws Exception {
+        register(TV, "dialreceiver");
+        verify(upnpService.getControlPoint(), timeout(10000))
                 .search(argThat(header -> header instanceof UDADeviceTypeHeader
-                        && "urn:schemas-upnp-org:device:MediaRenderer:1".equals(header.getString())), anyInt());
+                        && "urn:schemas-upnp-org:device:MediaRenderer:1".equals(header.getString())), eq(1));
     }
 
     @Test
-    public void otherDeviceOfTheTvSearchesForTheMissingMediaRenderer() {
-        announce(device(TV, "dialreceiver"));
-        verifySearches(1);
+    public void registeredMediaRendererIsNotMissing() throws Exception {
+        register(TV, "MediaRenderer");
+        assertFalse(handler.isMediaRendererMissing());
     }
 
     @Test
-    public void foundMediaRendererIsNotSearchedFor() {
-        announce(device(TV, "MediaRenderer"));
-        announce(device(TV, "dialreceiver"));
-        verifySearches(0);
+    public void mediaRendererIsNotMissingWhileOnlyAnotherHostIsRegistered() throws Exception {
+        register(OTHER_HOST, "dialreceiver");
+        assertFalse(handler.isMediaRendererMissing());
     }
 
     @Test
-    public void deviceOfAnotherHostSearchesNothing() {
-        announce(device(OTHER_HOST, "dialreceiver"));
-        verifySearches(0);
+    public void mediaRendererIsNotMissingAfterDispose() throws Exception {
+        register(TV, "dialreceiver");
+        assertTrue(handler.isMediaRendererMissing());
+        handler.dispose();
+        assertFalse(handler.isMediaRendererMissing());
     }
 }
