@@ -261,7 +261,7 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
     @ParameterizedTest
     @MethodSource("interruptions")
     @SuppressWarnings("null")
-    public void deviceIsReadAgainAlthoughACommandSetItOnline(Consumer<FreeAtHomeDeviceHandler> end,
+    public void commandDoesNotSetADeviceOnlineBeforeItIsReadAgain(Consumer<FreeAtHomeDeviceHandler> end,
             Consumer<FreeAtHomeDeviceHandler> comeback) throws FreeAtHomeHttpCommunicationException {
         FreeAtHomeDeviceDescription switchActuator = new FreeAtHomeDeviceDescription(JsonParser.parseString("""
                 { "ABB0001": { "interface": "TP", "displayName": "device", "channels": { "ch0000": {
@@ -278,7 +278,7 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
 
         end.accept(handler);
         handler.handleCommand(SWITCH_CHANNEL, OnOffType.ON);
-        assertEquals(ThingStatus.ONLINE, handler.getThing().getStatus());
+        assertEquals(ThingStatus.OFFLINE, handler.getThing().getStatus());
         comeback.accept(handler);
         runSubmittedJob();
 

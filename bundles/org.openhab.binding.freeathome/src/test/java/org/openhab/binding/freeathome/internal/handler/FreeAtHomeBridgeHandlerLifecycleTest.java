@@ -43,6 +43,7 @@ import org.mockito.MockedConstruction;
 import org.openhab.binding.freeathome.internal.handler.FreeAtHomeBridgeHandler.FreeAtHomeWebsocketMonitorThread;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.thing.Bridge;
+import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.thing.binding.ThingHandlerCallback;
 
 /**
@@ -139,6 +140,20 @@ public class FreeAtHomeBridgeHandlerLifecycleTest {
             fire(replaced, OnWebSocketClose.class, StatusCode.SHUTDOWN, "Connection Idle Timeout");
 
             assertCurrentSessionUntouched(current);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("null")
+    public void closeOfCurrentSessionIsReportedImmediately() throws Exception {
+        try (MockedConstruction<WebSocketClient> clients = mockConstruction(WebSocketClient.class)) {
+            Object endpoint = connect(clients);
+            fire(endpoint, OnWebSocketOpen.class, openSession());
+            handler.setCallback(callback);
+
+            fire(endpoint, OnWebSocketClose.class, StatusCode.NORMAL, "restart");
+
+            verify(callback).statusUpdated(any(), argThat(info -> info.getStatus() == ThingStatus.OFFLINE));
         }
     }
 
