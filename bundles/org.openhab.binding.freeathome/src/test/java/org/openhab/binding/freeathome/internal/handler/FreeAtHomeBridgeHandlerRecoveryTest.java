@@ -39,6 +39,7 @@ import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.util.Callback;
 import org.eclipse.jetty.websocket.api.Session;
+import org.eclipse.jetty.websocket.api.StatusCode;
 import org.eclipse.jetty.websocket.server.WebSocketUpgradeHandler;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -120,6 +121,21 @@ public class FreeAtHomeBridgeHandlerRecoveryTest {
         sysAp.awaitConnection().disconnect();
 
         sysAp.awaitConnection();
+    }
+
+    @Test
+    public void connectionClosedWithoutAnErrorIsReported() throws Exception {
+        initializeGateway();
+        Session connection = sysAp.awaitConnection();
+        awaitStatus(ThingStatus.ONLINE, null);
+        TimeUnit.SECONDS.sleep(1);
+        clearInvocations(callback);
+
+        connection.close(StatusCode.NORMAL, "restart", org.eclipse.jetty.websocket.api.Callback.NOOP);
+
+        awaitStatus(ThingStatus.OFFLINE, WEBSOCKET_FAILED);
+        sysAp.awaitConnection();
+        awaitStatus(ThingStatus.ONLINE, null);
     }
 
     @Test

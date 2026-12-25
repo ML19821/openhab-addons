@@ -74,6 +74,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import com.google.gson.Strictness;
 import com.google.gson.stream.JsonReader;
 
@@ -485,6 +486,24 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
                 if (deviceHandler != null && entry.getValue() instanceof JsonObject device
                         && device.get("channels") instanceof JsonObject channels) {
                     deviceHandler.onSceneTriggered(channels);
+                }
+            }
+        }
+    }
+
+    private void updateUnresponsiveDevicesOnWebsocketFeedback(String receivedText) {
+        JsonReader reader = new JsonReader(new StringReader(receivedText));
+        reader.setStrictness(Strictness.LENIENT);
+
+        if (JsonParser.parseReader(reader) instanceof JsonObject message
+                && message.get(sysApUID) instanceof JsonObject sysAp
+                && sysAp.get("devices") instanceof JsonObject devices) {
+            for (Map.Entry<String, JsonElement> entry : devices.entrySet()) {
+                FreeAtHomeDeviceHandler deviceHandler = mapEventListeners.get(entry.getKey());
+
+                if (deviceHandler != null && entry.getValue() instanceof JsonObject device
+                        && device.get("unresponsive") instanceof JsonPrimitive unresponsive) {
+                    deviceHandler.onDeviceUnresponsiveChanged(unresponsive.getAsBoolean());
                 }
             }
         }
@@ -904,6 +923,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
                                 }
                             }
                             logger.debug("Socket connection closed - isSocketConnectionAlive == false");
+                            reportConnectionLoss();
                         } else {
                             // Log if the connection attempt failed
                             logger.debug("WebSocket connection attempt failed");
@@ -991,6 +1011,14 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
 
             reportConnectionFailure(rejected);
             return false;
+        }
+
+        private void reportConnectionLoss() {
+            synchronized (FreeAtHomeBridgeHandler.this) {
+                if (equals(socketMonitor) && getThing().getStatus() != ThingStatus.OFFLINE) {
+                    updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.general-websocket-issue");
+                }
+            }
         }
 
         private void reportConnectionFailure(boolean rejected) {
@@ -1169,6 +1197,8 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
             logger.debug("Received websocket text: {} ", message);
 
             setDatapointOnWebsocketFeedback(message);
+
+            updateUnresponsiveDevicesOnWebsocketFeedback(message);
 
             markDeviceRemovedOnWebsocketFeedback(message);
 
