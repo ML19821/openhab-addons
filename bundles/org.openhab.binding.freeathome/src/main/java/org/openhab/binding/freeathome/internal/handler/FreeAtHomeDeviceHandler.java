@@ -58,6 +58,7 @@ import org.openhab.core.thing.type.ChannelTypeUID;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.RefreshType;
 import org.openhab.core.types.State;
+import org.openhab.core.types.UnDefType;
 import org.openhab.core.util.StringUtils;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.FrameworkUtil;
@@ -258,9 +259,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             String valueStr = freeAtHomeBridge.getDatapoint(device.getDeviceId(), datapoint.channelId,
                     datapoint.getDatapointId());
 
-            ValueStateConverter vsc = dpg.getValueStateConverter();
-
-            updateState(channelUID, vsc.convertToState(valueStr));
+            updateState(channelUID, toState(dpg, valueStr));
         } catch (FreeAtHomeHttpCommunicationException e) {
             if (Thread.currentThread().isInterrupted()) {
                 return;
@@ -385,14 +384,13 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
                     FreeAtHomeDatapointGroup dpg = mapChannelUID.get(channelUID);
 
                     if (dpg != null) {
-                        State state;
-                        state = dpg.getValueStateConverter().convertToState(valueString);
+                        State state = toState(dpg, valueString);
 
                         // Handle state change
                         handleEventBasedUpdate(channelUID, state);
 
                         // if it is virtual device, give a feedback to free@home also
-                        if (isThingHandlesVirtualDevice()) {
+                        if (isThingHandlesVirtualDevice() && state != UnDefType.UNDEF) {
                             feedbackForVirtualDevice(channelUID, valueString);
                         }
                     }
@@ -402,6 +400,16 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             logger.debug("General error in the binding during onDeviceStateChange");
 
             updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/conf-error.general-binding-error");
+        }
+    }
+
+    private State toState(FreeAtHomeDatapointGroup dpg, String value) throws FreeAtHomeGeneralException {
+        ValueStateConverter converter = dpg.getValueStateConverter();
+        try {
+            return converter.convertToState(value);
+        } catch (IllegalArgumentException e) {
+            logger.debug("Unreadable value {} from device {}", value, device.getDeviceId());
+            return UnDefType.UNDEF;
         }
     }
 
