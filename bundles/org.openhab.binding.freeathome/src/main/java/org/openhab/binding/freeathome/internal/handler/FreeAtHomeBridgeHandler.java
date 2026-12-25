@@ -76,6 +76,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import com.google.gson.Strictness;
 import com.google.gson.stream.JsonReader;
 
@@ -511,6 +512,24 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
                     logger.debug("Socket event processed: event-datapoint-ID {} value {}", eventDatapointID, value);
                 } else {
                     logger.debug("Socket event not processed: event-datapoint-ID {} value {}", eventDatapointID, value);
+                }
+            }
+        }
+    }
+
+    private void updateUnresponsiveDevicesOnWebsocketFeedback(String receivedText) {
+        JsonReader reader = new JsonReader(new StringReader(receivedText));
+        reader.setStrictness(Strictness.LENIENT);
+        JsonElement jsonTree = JsonParser.parseReader(reader);
+
+        if (jsonTree.isJsonObject()
+                && jsonTree.getAsJsonObject().getAsJsonObject(sysApUID).get("devices") instanceof JsonObject devices) {
+            for (String deviceId : devices.keySet()) {
+                FreeAtHomeDeviceHandler deviceHandler = mapEventListeners.get(deviceId);
+
+                if (deviceHandler != null && devices.get(deviceId) instanceof JsonObject device
+                        && device.get("unresponsive") instanceof JsonPrimitive unresponsive) {
+                    deviceHandler.onDeviceUnresponsiveChanged(unresponsive.getAsBoolean());
                 }
             }
         }
@@ -1107,6 +1126,8 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
                 logger.debug("Received websocket text: {} ", message);
 
                 setDatapointOnWebsocketFeedback(message);
+
+                updateUnresponsiveDevicesOnWebsocketFeedback(message);
 
                 markDeviceRemovedOnWebsocketFeedback(message);
             }
