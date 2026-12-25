@@ -74,6 +74,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import com.google.gson.Strictness;
 import com.google.gson.stream.JsonReader;
 
@@ -91,6 +92,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
     private final Logger logger = LoggerFactory.getLogger(FreeAtHomeBridgeHandler.class);
 
     private final Map<String, FreeAtHomeDeviceHandler> mapEventListeners = new ConcurrentHashMap<>();
+    private final Map<String, Boolean> receivedUnresponsiveFlags = new ConcurrentHashMap<>();
 
     // Clients for the network communication
     private final HttpClient httpClient;
@@ -488,6 +490,36 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
                 }
             }
         }
+    }
+
+    private void updateUnresponsiveDevicesOnWebsocketFeedback(String receivedText) {
+        JsonReader reader = new JsonReader(new StringReader(receivedText));
+        reader.setStrictness(Strictness.LENIENT);
+
+        if (JsonParser.parseReader(reader) instanceof JsonObject message
+                && message.get(sysApUID) instanceof JsonObject sysAp
+                && sysAp.get("devices") instanceof JsonObject devices) {
+            for (Map.Entry<String, JsonElement> entry : devices.entrySet()) {
+                if (entry.getValue() instanceof JsonObject device
+                        && device.get("unresponsive") instanceof JsonPrimitive flag) {
+                    boolean unresponsive = flag.getAsBoolean();
+                    receivedUnresponsiveFlags.put(entry.getKey(), unresponsive);
+
+                    FreeAtHomeDeviceHandler deviceHandler = mapEventListeners.get(entry.getKey());
+                    if (deviceHandler != null) {
+                        deviceHandler.onDeviceUnresponsiveChanged(unresponsive);
+                    }
+                }
+            }
+        }
+    }
+
+    void forgetReceivedUnresponsiveFlag(String deviceId) {
+        receivedUnresponsiveFlags.remove(deviceId);
+    }
+
+    boolean isUnresponsive(FreeAtHomeDeviceDescription description) {
+        return receivedUnresponsiveFlags.getOrDefault(description.getDeviceId(), description.isUnresponsive());
     }
 
     public void markDeviceRemovedOnWebsocketFeedback(String receivedText) {
@@ -904,6 +936,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
                                 }
                             }
                             logger.debug("Socket connection closed - isSocketConnectionAlive == false");
+                            reportConnectionLoss();
                         } else {
                             // Log if the connection attempt failed
                             logger.debug("WebSocket connection attempt failed");
@@ -991,6 +1024,14 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
 
             reportConnectionFailure(rejected);
             return false;
+        }
+
+        private void reportConnectionLoss() {
+            synchronized (FreeAtHomeBridgeHandler.this) {
+                if (equals(socketMonitor) && getThing().getStatus() != ThingStatus.OFFLINE) {
+                    updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.general-websocket-issue");
+                }
+            }
         }
 
         private void reportConnectionFailure(boolean rejected) {
@@ -1167,6 +1208,8 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
     void onWebSocketText(@Nullable String message) {
         if (message != null) {
             logger.debug("Received websocket text: {} ", message);
+
+            updateUnresponsiveDevicesOnWebsocketFeedback(message);
 
             setDatapointOnWebsocketFeedback(message);
 
