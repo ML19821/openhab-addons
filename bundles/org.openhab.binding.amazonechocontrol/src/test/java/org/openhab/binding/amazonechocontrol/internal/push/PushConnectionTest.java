@@ -15,6 +15,7 @@ package org.openhab.binding.amazonechocontrol.internal.push;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.both;
 import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.mockito.ArgumentMatchers.any;
@@ -29,6 +30,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
@@ -46,17 +48,19 @@ import org.eclipse.jetty.util.ssl.SslContextFactory.Client;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.openhab.binding.amazonechocontrol.internal.push.PushConnection.State;
+import org.openhab.core.test.java.JavaTest;
 
 import com.google.gson.Gson;
 
 /**
- * The {@link PushConnectionTest} contains tests for replacing a push session that the server is about to close
+ * The {@link PushConnectionTest} contains tests for replacing a push session that the server ends or is about to close
  *
  * @author Martin Littkovsky - Initial contribution
  */
 @NonNullByDefault
 @SuppressWarnings("null") // Mockito's matchers carry no null annotations
-public class PushConnectionTest {
+public class PushConnectionTest extends JavaTest {
+    private static final String REASON = "stream ended";
     private static final GoAwayFrame GO_AWAY = new GoAwayFrame(1, ErrorCode.NO_ERROR.code, null);
 
     private static final Duration INTERVAL = Duration.ofMinutes(1);
@@ -115,6 +119,7 @@ public class PushConnectionTest {
 
         scheduledClose().task.run();
         receiveGoAway(connection);
+        connection.onStreamEnded(session.hashCode(), REASON);
         connection.onSessionFailed(session.hashCode());
         connection.onSessionClosed(session.hashCode());
 
@@ -122,16 +127,118 @@ public class PushConnectionTest {
         verify(newSession, never()).close(anyInt(), any(), any());
     }
 
+    @Test
+    public void anEndedStreamIsReplacedRightAway() {
+        PushConnection connection = openConnection(Duration.ZERO);
+
+        connection.onStreamEnded(session.hashCode(), REASON);
+
+        assertClosed(connection);
+        connection.open("amazon.de", "token");
+        assertThat(connection.getState(), is(State.CONNECTED));
+    }
+
+    @Test
+    public void aStreamThatEndsEarlyIsNotReplacedRightAway() {
+        PushConnection connection = openConnection(INTERVAL);
+
+        connection.onStreamEnded(session.hashCode(), REASON);
+
+        connection.open("amazon.de", "token");
+        assertClosed(connection);
+    }
+
+    @Test
+    public void eachEarlyEndDoublesThePause() {
+        Duration interval = Duration.ofSeconds(1);
+        PushConnection connection = openConnection(interval);
+        connection.onStreamEnded(session.hashCode(), REASON);
+        openUntilConnected(connection);
+
+        long endedNanos = System.nanoTime();
+        connection.onStreamEnded(session.hashCode(), REASON);
+        openUntilConnected(connection);
+
+        Duration pause = Duration.ofNanos(System.nanoTime() - endedNanos);
+        assertThat(pause, is(greaterThanOrEqualTo(interval.multipliedBy(2))));
+    }
+
+    @Test
+    public void aSessionThatClosesEarlyIsNotReplacedRightAway() {
+        PushConnection connection = openConnection(INTERVAL);
+
+        connection.onSessionClosed(session.hashCode());
+
+        connection.open("amazon.de", "token");
+        assertThat(connection.getState(), is(State.CLOSED));
+    }
+
+    @Test
+    public void aStreamThatFailsToOpenLeavesTheConnectionClosed() {
+        PushConnection connection = createConnection(INTERVAL);
+        doAnswer(invocation -> {
+            invocation.<Promise<Stream>> getArgument(1).failed(new IOException("no stream"));
+            return null;
+        }).when(session).newStream(any(), any(), any());
+
+        connection.open("amazon.de", "token");
+
+        assertThat(connection.getState(), is(State.CLOSED));
+        verify(session).close(anyInt(), any(), any());
+    }
+
+    @Test
+    public void closingEndsThePauseAfterAnEarlyEnd() {
+        PushConnection connection = openConnection(INTERVAL);
+        connection.onStreamEnded(session.hashCode(), REASON);
+
+        connection.close();
+
+        connection.open("amazon.de", "token");
+        assertThat(connection.getState(), is(State.CONNECTED));
+    }
+
+    @Test
+    public void thePauseDoublesUpToTenMinutes() {
+        assertThat(PushConnection.longerPause(Duration.ZERO, INTERVAL), is(INTERVAL));
+        assertThat(PushConnection.longerPause(INTERVAL, INTERVAL), is(Duration.ofMinutes(2)));
+        assertThat(PushConnection.longerPause(Duration.ofMinutes(8), INTERVAL), is(Duration.ofMinutes(10)));
+    }
+
+    @Test
+    public void aStreamThatEndsWhileOpeningLeavesTheConnectionClosed() {
+        PushConnection connection = createConnection(INTERVAL);
+        doAnswer(invocation -> {
+            connection.onStreamEnded(session.hashCode(), REASON);
+            invocation.<Promise<Stream>> getArgument(1).succeeded(stream);
+            return null;
+        }).when(session).newStream(any(), any(), any());
+
+        connection.open("amazon.de", "token");
+
+        assertClosed(connection);
+    }
+
+    private void openUntilConnected(PushConnection connection) {
+        waitForAssert(() -> {
+            connection.open("amazon.de", "token");
+            assertThat(connection.getState(), is(State.CONNECTED));
+        });
+    }
+
     private PushConnection openConnection(Duration minReconnectInterval) {
-        answerConnectWith(session);
+        PushConnection connection = createConnection(minReconnectInterval);
         when(session.getStreams()).thenReturn(List.of(stream));
         when(stream.getAttribute(any())).thenReturn(session);
-
-        PushConnection connection = new PushConnection(http2Client, new Gson(), mock(PushConnection.Listener.class),
-                scheduler, minReconnectInterval);
         connection.open("amazon.de", "token");
         assertThat(connection.getState(), is(State.CONNECTED));
         return connection;
+    }
+
+    private PushConnection createConnection(Duration minReconnectInterval) {
+        answerConnectWith(session);
+        return new PushConnection(http2Client, new Gson(), mock(PushConnection.Listener.class), scheduler,
+                minReconnectInterval);
     }
 
     private void answerConnectWith(Session newSession) {

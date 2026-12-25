@@ -57,6 +57,7 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
     private static final int PING_TIMEOUT = 10;
     // Amazon drops a connection one minute after announcing it, so a replacement has to come earlier
     private static final Duration MIN_RECONNECT_INTERVAL = Duration.ofSeconds(50);
+    private static final Duration MAX_RECONNECT_PAUSE = Duration.ofMinutes(10);
     private static final String PUSH_STREAM_ID = "push-stream";
 
     private final Logger logger = LoggerFactory.getLogger(PushConnection.class);
@@ -71,6 +72,8 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
     private @Nullable ScheduledFuture<?> waitForPing;
     private @Nullable ScheduledFuture<?> scheduledClose;
     private volatile long openedNanos;
+    private volatile long endedNanos;
+    private volatile Duration reconnectPause = Duration.ZERO;
 
     public PushConnection(HTTP2Client http2Client, Gson gson, Listener listener, ScheduledExecutorService scheduler) {
         this(http2Client, gson, listener, scheduler, MIN_RECONNECT_INTERVAL);
@@ -101,6 +104,10 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
             logger.warn(
                     "Tried to open a new session in state {} with session {}. Please enable TRACE logging and report a bug.",
                     state, session != null ? session.hashCode() : "<no session>");
+            return;
+        }
+        if (!reconnectPause.isZero() && elapsedSince(endedNanos).compareTo(reconnectPause) < 0) {
+            logger.debug("Not reconnecting yet, the last push connection ended early");
             return;
         }
         openedNanos = System.nanoTime();
@@ -144,6 +151,11 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
     }
 
     public synchronized void close() {
+        reconnectPause = Duration.ZERO;
+        closeCurrentSession();
+    }
+
+    private void closeCurrentSession() {
         cancelWaitForPing();
         cancelScheduledClose();
         setState(State.DISCONNECTING);
@@ -170,17 +182,61 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
         Promise.Completable<Stream> streamPromise = new Promise.Completable<>();
         streamPromise.orTimeout(CONNECTION_TIMEOUT, TimeUnit.SECONDS).handle((stream, throwable) -> {
             if (throwable != null) {
-                logger.warn("Failed to open stream in session {}: {}", session.hashCode(), throwable.toString());
-                setState(FAILED);
+                onStreamEnded(session.hashCode(), throwable.toString());
             } else {
-                logger.debug("Successfully initiated stream for session {}.", session.hashCode());
-                stream.setIdleTimeout(0);
-                stream.setAttribute(PUSH_STREAM_ID, session);
-                setState(State.CONNECTED);
+                onStreamOpened(session, stream);
             }
             return null;
         });
         session.newStream(headers, streamPromise, eventListener);
+    }
+
+    private synchronized void onStreamOpened(Session session, Stream stream) {
+        if (!session.equals(this.session)) {
+            logger.debug("Session {} was closed while its stream was opened", session.hashCode());
+            stream.reset(new ResetFrame(stream.getId(), ErrorCode.CANCEL_STREAM_ERROR.code), Callback.NOOP);
+            return;
+        }
+        logger.debug("Successfully initiated stream for session {}.", session.hashCode());
+        stream.setIdleTimeout(0);
+        stream.setAttribute(PUSH_STREAM_ID, session);
+        setState(State.CONNECTED);
+    }
+
+    @Override
+    public synchronized void onStreamEnded(int sessionHashCode, String reason) {
+        Session currentSession = session;
+        if (currentSession == null || currentSession.hashCode() != sessionHashCode) {
+            return;
+        }
+        updateReconnectPause(reason);
+        closeCurrentSession();
+    }
+
+    private void updateReconnectPause(String reason) {
+        boolean firstEarlyEnd = reconnectPause.isZero();
+        boolean endedEarly = elapsedSince(openedNanos).compareTo(minReconnectInterval) < 0;
+        reconnectPause = endedEarly ? longerPause(reconnectPause, minReconnectInterval) : Duration.ZERO;
+        endedNanos = System.nanoTime();
+        if (endedEarly && firstEarlyEnd) {
+            logger.warn("Push connection ended early ({}), next attempt after {} s at the earliest", reason,
+                    reconnectPause.toSeconds());
+        } else {
+            logger.debug("Push connection ended ({}), next attempt after {} s at the earliest", reason,
+                    reconnectPause.toSeconds());
+        }
+    }
+
+    static Duration longerPause(Duration pause, Duration firstPause) {
+        Duration doubled = pause.multipliedBy(2);
+        if (doubled.compareTo(firstPause) < 0) {
+            return firstPause;
+        }
+        return doubled.compareTo(MAX_RECONNECT_PAUSE) < 0 ? doubled : MAX_RECONNECT_PAUSE;
+    }
+
+    private static Duration elapsedSince(long startNanos) {
+        return Duration.ofNanos(System.nanoTime() - startNanos);
     }
 
     @Override
@@ -208,6 +264,7 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
         Session currentSession = session;
         if (currentSession != null && currentSession.hashCode() == sessionHashCode) {
             cancelScheduledClose();
+            updateReconnectPause("session closed");
             setState(CLOSED);
             this.session = null;
         } else {
