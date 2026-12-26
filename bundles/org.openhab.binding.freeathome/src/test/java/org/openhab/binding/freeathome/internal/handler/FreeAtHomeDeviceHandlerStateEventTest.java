@@ -349,7 +349,7 @@ public class FreeAtHomeDeviceHandlerStateEventTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = { "invalid", "NaN", "" })
+    @ValueSource(strings = { "invalid", "NaN", "\u221e", "" })
     public void unreadableNumberEventMakesItsChannelsUndefined(String value)
             throws FreeAtHomeHttpCommunicationException {
         initialize(ROOM_TEMPERATURE_CONTROLLER, List.of());
@@ -361,7 +361,7 @@ public class FreeAtHomeDeviceHandlerStateEventTest {
     }
 
     @ParameterizedTest
-    @CsvSource({ "1, ON", "0, OFF", "2, OFF" })
+    @CsvSource({ "1, ON", "1.0, ON", "0, OFF", "2, OFF", "1.5, OFF" })
     public void onlyOneSwitchesOn(String value, OnOffType expectedState) throws FreeAtHomeHttpCommunicationException {
         initialize(SWITCH_ACTUATOR, List.of());
 
@@ -388,9 +388,11 @@ public class FreeAtHomeDeviceHandlerStateEventTest {
         verify(callback).stateUpdated(SWITCH_CHANNEL, UnDefType.UNDEF);
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(strings = { "\"invalid\"", "null", "{}", "[]" })
     @SuppressWarnings("null")
-    public void unreadableValueDoesNotStopTheRestOfTheMessage() throws FreeAtHomeHttpCommunicationException {
+    public void unreadableValueDoesNotStopTheRestOfTheMessage(String value)
+            throws FreeAtHomeHttpCommunicationException {
         initialize(ROOM_TEMPERATURE_CONTROLLER, List.of());
         FreeAtHomeDeviceHandler nextDevice = mock(FreeAtHomeDeviceHandler.class);
         FreeAtHomeBridgeHandler eventSource = new FreeAtHomeBridgeHandler(bridge, mock(HttpClient.class));
@@ -399,8 +401,8 @@ public class FreeAtHomeDeviceHandlerStateEventTest {
 
         eventSource.setDatapointOnWebsocketFeedback("""
                 { "00000000-0000-0000-0000-000000000000": { "datapoints": {
-                    "ABB700000001/ch0000/odp0009": "invalid", "ABB700000002/ch0000/odp0000": "1" } } }
-                """);
+                    "ABB700000001/ch0000/odp0009": %s, "ABB700000002/ch0000/odp0000": "1" } } }
+                """.formatted(value));
 
         verify(callback).stateUpdated(STATUS_INDICATION_CHANNEL, UnDefType.UNDEF);
         verify(nextDevice).onDeviceStateChanged("ABB700000002/ch0000/odp0000", "1");
@@ -420,7 +422,7 @@ public class FreeAtHomeDeviceHandlerStateEventTest {
     }
 
     @Test
-    public void unreadableCommandOfVirtualDeviceIsNotConfirmed() throws FreeAtHomeHttpCommunicationException {
+    public void unreadableCommandOfVirtualSwitchIsNotConfirmed() throws FreeAtHomeHttpCommunicationException {
         initialize("vdev:test", SWITCH_ACTUATOR, List.of());
 
         handler.onDeviceStateChanged(DEVICE_ID + "/ch0000/idp0000", "invalid");

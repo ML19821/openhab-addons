@@ -74,6 +74,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import com.google.gson.Strictness;
 import com.google.gson.stream.JsonReader;
 
@@ -499,7 +500,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
                 String eventDatapointID = iter.next();
 
                 JsonElement element = jsonObject.get(eventDatapointID);
-                String value = element.getAsString();
+                String value = element instanceof JsonPrimitive ? element.getAsString() : "";
 
                 String[] parts = eventDatapointID.split("/");
 
