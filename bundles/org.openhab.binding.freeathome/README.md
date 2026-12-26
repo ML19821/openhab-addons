@@ -90,6 +90,13 @@ The device features will be detected at the point in time, when a openHAB Thing 
 At the of the creation the free@home binding will automatically create the relevant channels without any further configuration.
 If a free@home system device has multiple smart-home channels (e.g. 4x DIN/rail Actuator), the newly created Thing will get all relevant channels to operate all actuators existing inside the free@home device.
 
+### Scenes
+
+Send `ON` to the `scene-control` channel of a scene to start it, as often as needed.
+`OFF` and all other values are ignored, because a scene cannot be switched off.
+The channel does not show whether the scene is active.
+Use a button that always sends `ON`, as in the sitemap example below, because a toggle can send `OFF`.
+
 ### Sensors and Actuators of free@home Devices as Things in openHAB
 
 The free@home system supports sensors and actuators.
@@ -152,6 +159,18 @@ Sample for a lamp with color temperature, from 0 (cold) to 100 (warm)
 Switch Livingroom_Hue                       "Livingroom Hue"                    <light>  (Livingroom)  ["Light"]   { channel="freeathome:device:312095ad75:BEED00000001:ch0000#switch-on-off" }
 Number Livingroom_Hue_Brightness            "Livingroom Hue Brightness"         <light>  (Livingroom)              { channel="freeathome:device:312095ad75:BEED00000001:ch0000#absolute-set-value" }
 Dimmer Livingroom_Hue_ColorTemperature      "Livingroom Hue Color Temperature"  <light>  (Livingroom)              { channel="freeathome:device:312095ad75:BEED00000001:ch0000#color-temperature" }
+```
+
+Sample for a scene
+
+```java
+Switch Evening_Scene                        "Evening Scene"                                              { channel="freeathome:device:312095ad75:FFFF48000001:ch0000#scene-control" }
+```
+
+### Example for .sitemap
+
+```perl
+Switch item=Evening_Scene mappings=[ON="Start"]
 ```
 
 ### Example for .rules
