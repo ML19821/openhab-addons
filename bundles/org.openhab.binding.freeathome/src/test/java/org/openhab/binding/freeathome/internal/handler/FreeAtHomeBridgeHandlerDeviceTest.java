@@ -67,7 +67,6 @@ public class FreeAtHomeBridgeHandlerDeviceTest {
     private @NonNullByDefault({}) FreeAtHomeBridgeHandler bridgeHandler;
 
     @BeforeEach
-    @SuppressWarnings("null")
     public void setUp() {
         when(httpClient.newRequest(contains("/" + DEVICE_ID))).thenReturn(request);
         when(request.timeout(anyLong(), any())).thenReturn(request);
@@ -107,7 +106,6 @@ public class FreeAtHomeBridgeHandlerDeviceTest {
     }
 
     @Test
-    @SuppressWarnings("null")
     public void interruptedValueRequestLeavesTheGatewayOnline() throws Exception {
         when(request.send()).thenThrow(new InterruptedException());
 

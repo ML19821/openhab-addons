@@ -81,6 +81,7 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
     private static final ThingUID DEVICE_UID = new ThingUID(DEVICE_TYPE_UID, "test");
     private static final String DEVICE_ID = "ABB0001";
 
+    private final List<Runnable> submittedJobs = new ArrayList<>();
     private final List<Runnable> retries = new ArrayList<>();
     private @Mock @NonNullByDefault({}) ScheduledExecutorService scheduler;
     private @Mock @NonNullByDefault({}) ScheduledFuture<?> scheduledRetry;
@@ -119,7 +120,7 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
         when(localeProvider.getLocale()).thenReturn(Locale.GERMAN);
 
         doAnswer(invocation -> {
-            invocation.getArgument(0, Runnable.class).run();
+            submittedJobs.add(invocation.getArgument(0));
             return null;
         }).when(scheduler).submit(any(Runnable.class));
         doAnswer(invocation -> {
@@ -180,6 +181,7 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
         failToDescribeTheDevice(2);
 
         handler.initialize();
+        runSubmittedJob();
         verifyStatus(1, ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR);
         runRetry(1);
         verifyStatus(2, ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR);
@@ -198,6 +200,7 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
             throws FreeAtHomeHttpCommunicationException {
         failToDescribeTheDevice(1);
         handler.initialize();
+        runSubmittedJob();
 
         event.accept(handler);
         verify(scheduledRetry).cancel(anyBoolean());
@@ -213,7 +216,6 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
     }
 
     @Test
-    @SuppressWarnings("null")
     public void requestThatFailsAfterDisposeIsNotRepeated() throws FreeAtHomeHttpCommunicationException {
         when(bridgeHandler.getFreeatHomeDeviceDescription(DEVICE_ID)).thenAnswer(invocation -> {
             handler.dispose();
@@ -221,6 +223,7 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
         });
 
         handler.initialize();
+        runSubmittedJob();
 
         verify(scheduler, never()).schedule(any(Runnable.class), anyLong(), any());
         verifyStatus(0, ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR);
@@ -233,6 +236,7 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
         when(thing.getStatus()).thenReturn(ThingStatus.OFFLINE);
 
         handler.onDeviceAdded();
+        runSubmittedJob();
 
         verifyStatus(1, ThingStatus.ONLINE, ThingStatusDetail.NONE);
     }
@@ -263,6 +267,11 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
         Arrays.fill(failures, new FreeAtHomeHttpCommunicationException(HttpStatus.NOT_FOUND_404, "Not Found"));
 
         when(bridgeHandler.getFreeatHomeDeviceDescription(DEVICE_ID)).thenThrow(failures).thenReturn(description);
+    }
+
+    private void runSubmittedJob() {
+        assertEquals(1, submittedJobs.size(), "Number of submitted jobs");
+        submittedJobs.removeFirst().run();
     }
 
     private void runRetry(int number) {
