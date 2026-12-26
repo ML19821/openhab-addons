@@ -512,7 +512,8 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
         ValueStateConverter converter = dpg.getValueStateConverter();
         try {
             return converter.convertToState(value);
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException | ClassCastException e) {
+            // DecimalType casts the infinity sign
             logger.debug("Unreadable value {} from device {}", value, device.getDeviceId());
             return UnDefType.UNDEF;
         }
