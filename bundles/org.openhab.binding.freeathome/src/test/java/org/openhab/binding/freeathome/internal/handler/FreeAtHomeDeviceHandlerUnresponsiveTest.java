@@ -289,6 +289,23 @@ public class FreeAtHomeDeviceHandlerUnresponsiveTest {
     }
 
     @Test
+    public void removedDeviceThatIsAddedAgainIsReadAgain() throws FreeAtHomeHttpCommunicationException {
+        initialize(true);
+        eventSource.markDeviceRemovedOnWebsocketFeedback("""
+                { "00000000-0000-0000-0000-000000000000": { "devicesRemoved": [ "%s" ] } }
+                """.formatted(DEVICE_ID));
+        describeDevice("RF", false);
+
+        eventSource.onWebSocketText("""
+                { "00000000-0000-0000-0000-000000000000": { "datapoints": {}, "devicesRemoved": [],
+                    "devices": { "%s": { "unresponsive": false } }, "devicesAdded": [ "%s" ] } }
+                """.formatted(DEVICE_ID, DEVICE_ID));
+
+        verify(bridgeHandler, timeout(TIMEOUT_MS).times(2)).getFreeatHomeDeviceDescription(DEVICE_ID);
+        verify(callback, timeout(TIMEOUT_MS).atLeastOnce()).statusUpdated(thing, ONLINE);
+    }
+
+    @Test
     public void statusFollowsTheEventsAfterAFailedRead() throws FreeAtHomeHttpCommunicationException {
         initialize(false);
         when(bridgeHandler.getFreeatHomeDeviceDescription(DEVICE_ID))
