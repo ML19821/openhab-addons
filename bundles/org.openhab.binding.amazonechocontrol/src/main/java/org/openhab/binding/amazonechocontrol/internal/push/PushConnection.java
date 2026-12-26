@@ -92,6 +92,10 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
         return state;
     }
 
+    Duration getReconnectPause() {
+        return reconnectPause;
+    }
+
     private void setState(State newState) {
         this.state = newState;
         listener.onPushConnectionStateChange(state);
@@ -107,7 +111,7 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
             return;
         }
         if (!reconnectPause.isZero() && elapsedSince(endedNanos).compareTo(reconnectPause) < 0) {
-            logger.debug("Not reconnecting yet, the last push connection ended early");
+            logger.debug("Not reconnecting yet, the last push connection failed");
             return;
         }
         openedNanos = System.nanoTime();
@@ -125,9 +129,7 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
         Promise.Completable<Session> sessionPromise = new Promise.Completable<>();
         sessionPromise.orTimeout(CONNECTION_TIMEOUT, TimeUnit.SECONDS).handle((newSession, throwable) -> {
             if (throwable != null) {
-                logger.warn("Failed to create session: {}", throwable.toString());
-                setState(FAILED);
-                close();
+                onConnectFailed(throwable.toString());
             } else {
                 logger.trace("Created session with hash {}.", newSession.hashCode());
                 this.session = newSession;
@@ -136,6 +138,12 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
             return null;
         });
         http2Client.connect(http2Client.getBean(Client.class), address, sessionHandler, sessionPromise);
+    }
+
+    private synchronized void onConnectFailed(String reason) {
+        pauseReconnect(minReconnectInterval, reason);
+        setState(FAILED);
+        closeCurrentSession();
     }
 
     public void sendPing() {
@@ -214,12 +222,16 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
     }
 
     private void updateReconnectPause(String reason) {
-        boolean firstEarlyEnd = reconnectPause.isZero();
         boolean endedEarly = elapsedSince(openedNanos).compareTo(minReconnectInterval) < 0;
-        reconnectPause = endedEarly ? longerPause(reconnectPause, minReconnectInterval) : Duration.ZERO;
+        pauseReconnect(endedEarly ? longerPause(reconnectPause, minReconnectInterval) : Duration.ZERO, reason);
+    }
+
+    private void pauseReconnect(Duration pause, String reason) {
+        boolean firstFailure = reconnectPause.isZero() && !pause.isZero();
+        reconnectPause = pause;
         endedNanos = System.nanoTime();
-        if (endedEarly && firstEarlyEnd) {
-            logger.warn("Push connection ended early ({}), next attempt after {} s at the earliest", reason,
+        if (firstFailure) {
+            logger.warn("Push connection failed ({}), next attempt after {} s at the earliest", reason,
                     reconnectPause.toSeconds());
         } else {
             logger.debug("Push connection ended ({}), next attempt after {} s at the earliest", reason,

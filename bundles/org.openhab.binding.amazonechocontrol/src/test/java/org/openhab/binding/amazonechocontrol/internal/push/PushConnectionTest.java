@@ -23,6 +23,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
@@ -31,6 +32,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.nio.channels.UnresolvedAddressException;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
@@ -117,8 +119,8 @@ public class PushConnectionTest extends JavaTest {
         answerConnectWith(newSession);
         connection.open("amazon.de", "token");
 
-        scheduledClose().task.run();
         receiveGoAway(connection);
+        scheduledClose().task.run();
         connection.onStreamEnded(session.hashCode(), REASON);
         connection.onSessionFailed(session.hashCode());
         connection.onSessionClosed(session.hashCode());
@@ -188,6 +190,33 @@ public class PushConnectionTest extends JavaTest {
     }
 
     @Test
+    public void aFailedConnectIsNotRetriedRightAway() {
+        PushConnection connection = createConnection(INTERVAL);
+        answerConnectWithFailure();
+        connection.open("amazon.de", "token");
+        answerConnectWith(session);
+
+        connection.open("amazon.de", "token");
+
+        assertThat(connection.getState(), is(State.CLOSED));
+        verify(http2Client).connect(nullable(Client.class), any(), any(), any());
+    }
+
+    @Test
+    public void repeatedConnectFailuresDoNotExtendThePause() {
+        Duration interval = Duration.ofMillis(1);
+        PushConnection connection = createConnection(interval);
+        answerConnectWithFailure();
+
+        waitForAssert(() -> {
+            connection.open("amazon.de", "token");
+            verify(http2Client, atLeast(3)).connect(nullable(Client.class), any(), any(), any());
+        });
+
+        assertThat(connection.getReconnectPause(), is(interval));
+    }
+
+    @Test
     public void closingEndsThePauseAfterAnEarlyEnd() {
         PushConnection connection = openConnection(INTERVAL);
         connection.onStreamEnded(session.hashCode(), REASON);
@@ -250,6 +279,13 @@ public class PushConnectionTest extends JavaTest {
             invocation.<Promise<Stream>> getArgument(1).succeeded(stream);
             return null;
         }).when(newSession).newStream(any(), any(), any());
+    }
+
+    private void answerConnectWithFailure() {
+        doAnswer(invocation -> {
+            invocation.<Promise<Session>> getArgument(3).failed(new UnresolvedAddressException());
+            return null;
+        }).when(http2Client).connect(nullable(Client.class), any(), any(), any());
     }
 
     private void receiveGoAway(PushConnection connection) {
