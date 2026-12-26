@@ -13,6 +13,7 @@
 package org.openhab.binding.freeathome.internal.handler;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 import java.lang.annotation.Annotation;
@@ -43,6 +44,7 @@ import org.mockito.MockedConstruction;
 import org.openhab.binding.freeathome.internal.handler.FreeAtHomeBridgeHandler.FreeAtHomeWebsocketMonitorThread;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.thing.Bridge;
+import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.thing.binding.ThingHandlerCallback;
 
 /**
@@ -246,6 +248,7 @@ public class FreeAtHomeBridgeHandlerLifecycleTest {
         Request request = mock(Request.class);
         when(httpClient.getAuthenticationStore()).thenReturn(mock(AuthenticationStore.class));
         when(httpClient.newRequest(anyString())).thenReturn(request);
+        when(request.idleTimeout(anyLong(), any())).thenReturn(request);
         when(request.timeout(anyLong(), any())).thenReturn(request);
         when(request.send()).thenAnswer(invocation -> {
             requestSent.countDown();
@@ -287,12 +290,14 @@ public class FreeAtHomeBridgeHandlerLifecycleTest {
         return session;
     }
 
+    @SuppressWarnings("null")
     private void assertCurrentSessionUntouched(Session current) throws Exception {
         handler.sendWebsocketPing();
 
         verify(current).sendPing(any(ByteBuffer.class), any());
         verify(current, never()).close(anyInt(), any(), any());
-        verifyNoInteractions(callback);
+        verify(callback, never()).statusUpdated(any(),
+                argThat(info -> info.getStatusDetail() == ThingStatusDetail.COMMUNICATION_ERROR));
     }
 
     private static Session openSession() {

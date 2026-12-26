@@ -82,6 +82,8 @@ import com.google.gson.JsonPrimitive;
 public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtHomeDeviceStateListener {
 
     private static final int INITIALIZATION_RETRY_DELAY_SECONDS = 30;
+    private static final int FIRST_READ_RETRY_DELAY_SECONDS = 30;
+    private static final int LONGEST_READ_RETRY_DELAY_SECONDS = 900;
 
     private final Logger logger = LoggerFactory.getLogger(FreeAtHomeDeviceHandler.class);
     private volatile FreeAtHomeDeviceDescription device = new FreeAtHomeDeviceDescription();
@@ -98,6 +100,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
     private boolean deviceRead = false;
     private long initializationGeneration = 0;
     private @Nullable Future<?> initializeJob;
+    private final Map<ChannelUID, Future<?>> readRetries = new HashMap<>();
     private final Object initializeLock = new Object();
 
     public FreeAtHomeDeviceHandler(Thing thing, FreeAtHomeChannelTypeProvider channelTypeProvider,
@@ -118,30 +121,29 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             long generation = ++initializationGeneration;
             updateStatus(ThingStatus.UNKNOWN);
 
-            cancelInitializeJob();
+            cancelJobs();
             initializeJob = scheduler.submit(() -> initializeDevice(generation));
         }
     }
 
-    private void cancelInitializeJob() {
+    private void cancelJobs() {
         Future<?> pendingJob = initializeJob;
         if (pendingJob != null) {
             pendingJob.cancel(true);
             initializeJob = null;
         }
+        readRetries.values().forEach(retry -> retry.cancel(true));
+        readRetries.clear();
     }
 
     private void outdateInitialization() {
         deviceRead = false;
         initializationGeneration++;
-        cancelInitializeJob();
+        cancelJobs();
     }
 
-    /**
-     * A command sets the thing ONLINE without reading its values, so the status alone does not tell.
-     */
     private void initializeAgainIfNeeded() {
-        if (!deviceRead || getThing().getStatus() != ThingStatus.ONLINE) {
+        if (getThing().getStatus() != ThingStatus.ONLINE) {
             initialize();
         }
     }
@@ -151,6 +153,48 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             if (isCurrentRun(generation)) {
                 initializeJob = scheduler.schedule(() -> initializeDevice(generation),
                         INITIALIZATION_RETRY_DELAY_SECONDS, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    private void scheduleReadRetry(FreeAtHomeBridgeHandler freeAtHomeBridge, FreeAtHomeDatapointGroup dpg,
+            ChannelUID channelUID, long generation, int delaySeconds) {
+        synchronized (initializeLock) {
+            if (deviceRead && isCurrentRun(generation)) {
+                cancelReadRetry(channelUID);
+                Runnable retry = () -> repeatRead(freeAtHomeBridge, dpg, channelUID, generation, delaySeconds);
+                readRetries.put(channelUID, scheduler.schedule(retry, delaySeconds, TimeUnit.SECONDS));
+            }
+        }
+    }
+
+    private void cancelReadRetry(ChannelUID channelUID) {
+        synchronized (initializeLock) {
+            Future<?> retry = readRetries.remove(channelUID);
+            if (retry != null) {
+                retry.cancel(false);
+            }
+        }
+    }
+
+    private void repeatRead(FreeAtHomeBridgeHandler freeAtHomeBridge, FreeAtHomeDatapointGroup dpg,
+            ChannelUID channelUID, long generation, int lastDelaySeconds) {
+        synchronized (initializeLock) {
+            if (!isCurrentRun(generation)) {
+                return;
+            }
+            readRetries.remove(channelUID);
+        }
+        if (isLinked(channelUID)) {
+            readValue(freeAtHomeBridge, dpg, channelUID, generation,
+                    Math.min(2 * lastDelaySeconds, LONGEST_READ_RETRY_DELAY_SECONDS));
+        }
+    }
+
+    private void setOnlineAfterAnswer(long generation) {
+        synchronized (initializeLock) {
+            if (deviceRead && isCurrentRun(generation)) {
+                updateStatus(ThingStatus.ONLINE);
             }
         }
     }
@@ -260,7 +304,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
         synchronized (initializeLock) {
             disposed = true;
 
-            cancelInitializeJob();
+            cancelJobs();
             registeredDeviceId = device.getDeviceId();
         }
 
@@ -285,8 +329,8 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
         logger.debug("Device removed - device id: {}", registeredDeviceId);
     }
 
-    private void handleRefreshCommand(FreeAtHomeBridgeHandler freeAtHomeBridge, FreeAtHomeDatapointGroup dpg,
-            ChannelUID channelUID) {
+    private void readValue(FreeAtHomeBridgeHandler freeAtHomeBridge, FreeAtHomeDatapointGroup dpg,
+            ChannelUID channelUID, long generation, int retryDelaySeconds) {
         FreeAtHomeDatapoint datapoint = dpg.getRefreshDatapoint();
         if (datapoint == null) {
             return;
@@ -295,18 +339,23 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
         try {
             String valueStr = freeAtHomeBridge.getDatapoint(device.getDeviceId(), datapoint.channelId,
                     datapoint.getDatapointId());
+            setOnlineAfterAnswer(generation);
 
             ValueStateConverter vsc = dpg.getValueStateConverter();
 
-            updateState(channelUID, vsc.convertToState(valueStr));
-        } catch (FreeAtHomeHttpCommunicationException e) {
-            if (Thread.currentThread().isInterrupted()) {
-                return;
+            State state = vsc.convertToState(valueStr);
+            synchronized (initializeLock) {
+                if (isCurrentRun(generation)) {
+                    updateState(channelUID, state);
+                }
             }
+        } catch (FreeAtHomeHttpCommunicationException e) {
             logger.debug("Communication error during refresh command {} - at channel {} - Error string {}",
                     device.getDeviceId(), channelUID.getAsString(), e.getMessage());
 
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
+            if (!e.hasHttpStatus()) {
+                scheduleReadRetry(freeAtHomeBridge, dpg, channelUID, generation, retryDelaySeconds);
+            }
         } catch (FreeAtHomeGeneralException e) {
             logger.debug("General error in the binding - during REFRESH command {} - at channel {} - Error string {}",
                     device.getDeviceId(), channelUID.getAsString(), e.getMessage());
@@ -317,6 +366,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
 
     private void handleSetCommand(FreeAtHomeBridgeHandler freeAtHomeBridge, FreeAtHomeDatapointGroup dpg,
             ChannelUID channelUID, Command command) {
+        long generation = currentInitializationGeneration();
         State state = null;
         String valueString = "0";
 
@@ -345,6 +395,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
 
             freeAtHomeBridge.setDatapoint(device.getDeviceId(), datapoint.channelId, datapoint.getDatapointId(),
                     valueString);
+            setOnlineAfterAnswer(generation);
 
             if (!device.isScene()) {
                 if (state != null) {
@@ -358,7 +409,12 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
                     "Communication error during set command {} - at channel {} - full command {} - Error string {}",
                     device.getDeviceId(), channelUID.getAsString(), command.toFullString(), e.getMessage());
 
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
+            // The value of a virtual device comes from openHAB, free@home still has the previous one
+            if (isThingHandlesVirtualDevice()) {
+                cancelReadRetry(channelUID);
+            } else {
+                scheduleReadRetry(freeAtHomeBridge, dpg, channelUID, generation, FIRST_READ_RETRY_DELAY_SECONDS);
+            }
         } catch (FreeAtHomeGeneralException e) {
             logger.debug("General error in the binding - during SET command {} - at channel {} - Error string {}",
                     device.getDeviceId(), channelUID.getAsString(), e.getMessage());
@@ -387,9 +443,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             }
         }
 
-        if (freeAtHomeBridge != null) {
-            updateStatus(ThingStatus.ONLINE);
-        } else {
+        if (freeAtHomeBridge == null) {
             updateStatus(ThingStatusDetail.OFFLINE.CONFIGURATION_ERROR, "@text/conf-error.invalid-bridge");
             return;
         }
@@ -403,7 +457,8 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/conf-error.invalid-deviceconfig");
         } else {
             if (command instanceof RefreshType) {
-                handleRefreshCommand(freeAtHomeBridge, dpg, channelUID);
+                readValue(freeAtHomeBridge, dpg, channelUID, currentInitializationGeneration(),
+                        FIRST_READ_RETRY_DELAY_SECONDS);
             } else {
                 handleSetCommand(freeAtHomeBridge, dpg, channelUID, command);
             }
@@ -545,11 +600,11 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             return;
         }
 
+        long generation = currentInitializationGeneration();
         try {
             freeAtHomeBridge.setDatapoint(device.getDeviceId(), inputDatapoint.channelId,
                     inputDatapoint.getDatapointId(), valueString);
-
-            updateStatus(ThingStatus.ONLINE);
+            setOnlineAfterAnswer(generation);
 
             logger.debug("Handle feedback for virtual device {} - at channel {} - value {}", device.getDeviceId(),
                     channelUID.getAsString(), valueString);
@@ -557,7 +612,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             logger.debug("Communication error during set command {} - at channel {} - value {} - Error string {}",
                     device.getDeviceId(), channelUID.getAsString(), valueString, e.getMessage());
 
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.not-able-open-httpconnection");
+            cancelReadRetry(channelUID);
         }
     }
 
