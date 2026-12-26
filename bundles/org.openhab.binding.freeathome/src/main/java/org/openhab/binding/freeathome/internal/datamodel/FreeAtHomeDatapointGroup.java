@@ -49,6 +49,7 @@ public class FreeAtHomeDatapointGroup {
     private DatapointGroupDirection datapointGroupDirection;
     private int pairingId;
     private boolean eventOutput;
+    private boolean sceneStart;
     private boolean virtualDevice;
 
     private String functionString = "";
@@ -93,6 +94,7 @@ public class FreeAtHomeDatapointGroup {
                 }
                 case INPUTOUTPUT:
                 case INPUT_AS_OUTPUT:
+                case OUTPUT_AS_INPUT:
                 case UNKNOWN:
                     break;
             }
@@ -117,6 +119,10 @@ public class FreeAtHomeDatapointGroup {
 
     void addEventOutputToGroup(int pairingId, String channelId, JsonObject channel) {
         eventOutput = addDatapointToGroup(DatapointDirection.OUTPUT, pairingId, channelId, channel);
+    }
+
+    void addSceneStartToGroup(int pairingId, String channelId, JsonObject channel) {
+        sceneStart = addDatapointToGroup(DatapointDirection.OUTPUT_AS_INPUT, pairingId, channelId, channel);
     }
 
     boolean addMaskedOutputToGroup(int neededPairingId, int mask, String channelId, JsonObject jsonObjectOfChannel) {
@@ -181,6 +187,10 @@ public class FreeAtHomeDatapointGroup {
 
     public DatapointGroupDirection getDirection() {
         return datapointGroupDirection;
+    }
+
+    public boolean isSceneStart() {
+        return sceneStart;
     }
 
     public boolean isDecimal() throws FreeAtHomeGeneralException {
