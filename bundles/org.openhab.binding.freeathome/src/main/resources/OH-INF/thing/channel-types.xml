@@ -9,4 +9,12 @@
 		<label>Scene</label>
 		<description>Triggered with the scene number when a scene that contains this device is started.</description>
 	</channel-type>
+	<channel-type id="scene-control">
+		<item-type>Switch</item-type>
+		<label>Scene Control</label>
+		<description>ON starts the scene. All other commands are ignored.</description>
+		<category>Switch</category>
+		<state readOnly="false"/>
+		<autoUpdatePolicy>veto</autoUpdatePolicy>
+	</channel-type>
 </thing:thing-descriptions>

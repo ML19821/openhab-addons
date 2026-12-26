@@ -14,6 +14,7 @@ package org.openhab.binding.freeathome.internal.handler;
 
 import static org.openhab.binding.freeathome.internal.FreeAtHomeBindingConstants.SCENE_CHANNEL_ID;
 import static org.openhab.binding.freeathome.internal.FreeAtHomeBindingConstants.SCENE_CHANNEL_TYPE_UID;
+import static org.openhab.binding.freeathome.internal.FreeAtHomeBindingConstants.SCENE_CONTROL_CHANNEL_TYPE_UID;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -41,6 +42,7 @@ import org.openhab.binding.freeathome.internal.util.UidUtils;
 import org.openhab.binding.freeathome.internal.valuestateconverter.ValueStateConverter;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.i18n.TranslationProvider;
+import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.StopMoveType;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.thing.Bridge;
@@ -299,8 +301,8 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
         }
     }
 
-    private void handleSetCommand(FreeAtHomeBridgeHandler freeAtHomeBridge, FreeAtHomeDatapointGroup dpg,
-            ChannelUID channelUID, Command command) {
+    private void handleSetCommand(FreeAtHomeBridgeHandler freeAtHomeBridge, FreeAtHomeDeviceDescription target,
+            FreeAtHomeDatapointGroup dpg, ChannelUID channelUID, Command command) {
         State state = null;
         String valueString = "0";
 
@@ -308,7 +310,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
         FreeAtHomeDatapoint datapoint = dpg.getInputDatapoint();
 
         if (datapoint == null) {
-            logger.debug("Invalid parameter in handleSetCommand - DeviceId - {} - at channel {}", device.getDeviceId(),
+            logger.debug("Invalid parameter in handleSetCommand - DeviceId - {} - at channel {}", target.getDeviceId(),
                     channelUID.getAsString());
 
             return;
@@ -327,10 +329,10 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
                 return;
             }
 
-            freeAtHomeBridge.setDatapoint(device.getDeviceId(), datapoint.channelId, datapoint.getDatapointId(),
+            freeAtHomeBridge.setDatapoint(target.getDeviceId(), datapoint.channelId, datapoint.getDatapointId(),
                     valueString);
 
-            if (!device.isScene()) {
+            if (!target.isScene()) {
                 if (state != null) {
                     updateState(channelUID, state);
                 } else {
@@ -340,12 +342,12 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
         } catch (FreeAtHomeHttpCommunicationException e) {
             logger.debug(
                     "Communication error during set command {} - at channel {} - full command {} - Error string {}",
-                    device.getDeviceId(), channelUID.getAsString(), command.toFullString(), e.getMessage());
+                    target.getDeviceId(), channelUID.getAsString(), command.toFullString(), e.getMessage());
 
             updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
         } catch (FreeAtHomeGeneralException e) {
             logger.debug("General error in the binding - during SET command {} - at channel {} - Error string {}",
-                    device.getDeviceId(), channelUID.getAsString(), e.getMessage());
+                    target.getDeviceId(), channelUID.getAsString(), e.getMessage());
 
             updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/conf-error.general-binding-error");
         }
@@ -356,6 +358,19 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
         Channel channel = getThing().getChannel(channelUID);
 
         if (channel != null && channel.getKind() == ChannelKind.TRIGGER) {
+            return;
+        }
+
+        // read before the datapoint group, so a reconfiguration cannot redirect the start to another scene
+        FreeAtHomeDeviceDescription target = device;
+        FreeAtHomeDatapointGroup dpg = mapChannelUID.get(channelUID);
+
+        if (dpg != null && dpg.isSceneStart() && command != OnOffType.ON) {
+            if (command instanceof RefreshType) {
+                updateState(channelUID, OnOffType.OFF);
+            } else {
+                logger.debug("Command {} ignored, scene {} is started by ON", command, target.getDeviceId());
+            }
             return;
         }
 
@@ -378,8 +393,6 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             return;
         }
 
-        FreeAtHomeDatapointGroup dpg = mapChannelUID.get(channelUID);
-
         // is the datapointgroup invalid
         if (dpg == null) {
             logger.debug("Handle command for device (but invalid datapointgroup) {} - at channel {} - full command {}",
@@ -389,10 +402,10 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             if (command instanceof RefreshType) {
                 handleRefreshCommand(freeAtHomeBridge, dpg, channelUID);
             } else {
-                handleSetCommand(freeAtHomeBridge, dpg, channelUID, command);
+                handleSetCommand(freeAtHomeBridge, target, dpg, channelUID, command);
             }
 
-            logger.debug("Handle command for device {} - at channel {} - full command {}", device.getDeviceId(),
+            logger.debug("Handle command for device {} - at channel {} - full command {}", target.getDeviceId(),
                     channelUID.getAsString(), command.toFullString());
         }
     }
@@ -436,6 +449,11 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
 
                     if (dpg != null) {
                         applyValue(channelUID, dpg, valueString);
+
+                        // an item left on ON would make a toggle send OFF, which starts nothing
+                        if (dpg.isSceneStart() && OnOffType.from(valueString) == OnOffType.ON) {
+                            updateState(channelUID, OnOffType.OFF);
+                        }
                     }
                 }
             }
@@ -571,6 +589,10 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             return DefaultSystemChannelTypeProvider.SYSTEM_CHANNEL_TYPE_UID_COLOR_TEMPERATURE;
         }
 
+        if (dpg.isSceneStart()) {
+            return SCENE_CONTROL_CHANNEL_TYPE_UID;
+        }
+
         ChannelTypeUID channelTypeUID = UidUtils.generateChannelTypeUID(dpg.getValueType(), dpg.isReadOnly());
 
         if (channelTypeProvider.getChannelType(channelTypeUID, null) == null) {
@@ -601,18 +623,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
 
                 for (int j = 0; j < channel.getNumberOfDatapointGroup(); j++) {
                     FreeAtHomeDatapointGroup dpg = channel.getDatapointGroup(j);
-                    Map<String, String> channelProps = new HashMap<>();
-
-                    FreeAtHomeDatapoint inputDatapoint = dpg.getInputDatapoint();
                     FreeAtHomeDatapoint outputDatapoint = dpg.getOutputDatapoint();
-
-                    if (inputDatapoint != null) {
-                        channelProps.put("input", inputDatapoint.getDatapointId());
-                    }
-
-                    if (outputDatapoint != null) {
-                        channelProps.put("output", outputDatapoint.getDatapointId());
-                    }
 
                     ChannelTypeUID channelTypeUID = getOrCreateChannelType(dpg);
 
@@ -621,15 +632,12 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
                     String channelLabel = String.format("%s",
                             i18nProvider.getText(bundle, dpg.getLabel(), "-", locale));
 
-                    String channelDescription = String.format("(%s) %s", channel.getChannelLabel(),
-                            i18nProvider.getText(bundle, dpg.getDescription(), "-", locale));
-
                     Channel thingChannel = ChannelBuilder.create(channelUID)
                             .withAcceptedItemType(dpg.getOpenHabItemType()).withKind(ChannelKind.STATE)
-                            .withProperties(channelProps)
+                            .withProperties(channelProperties(dpg))
                             .withLabel(Objects.requireNonNull(StringUtils.capitalizeByWhitespace(channelLabel)))
-                            .withDescription(channelDescription).withType(channelTypeUID).withAutoUpdatePolicy(policy)
-                            .build();
+                            .withDescription(channelDescription(channel, dpg)).withType(channelTypeUID)
+                            .withAutoUpdatePolicy(policy).build();
                     thingChannels.add(thingChannel);
 
                     logger.debug("Thing channel created - device: {} - channelUID: {} - channel label: {}",
@@ -735,9 +743,55 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
                 // add the datapoint group to the mapping channel
                 mapChannelUID.put(channelUID, dpg);
 
+                updateSceneChannel(channelUID, channelTypeUID, channel, dpg);
+
                 logger.debug("Thing channelType reloaded - Device: {} - channelTypeUID: {}",
                         device.getDeviceId() + device.getDeviceLabel(), channelTypeUID.getAsString());
             }
+        }
+    }
+
+    private Map<String, String> channelProperties(FreeAtHomeDatapointGroup dpg) {
+        Map<String, String> properties = new HashMap<>();
+        FreeAtHomeDatapoint inputDatapoint = dpg.getInputDatapoint();
+        FreeAtHomeDatapoint outputDatapoint = dpg.getOutputDatapoint();
+
+        if (inputDatapoint != null) {
+            properties.put("input", inputDatapoint.getDatapointId());
+        }
+
+        if (outputDatapoint != null) {
+            properties.put("output", outputDatapoint.getDatapointId());
+        }
+
+        return properties;
+    }
+
+    private String channelDescription(FreeAtHomeDeviceChannel deviceChannel, FreeAtHomeDatapointGroup dpg)
+            throws FreeAtHomeGeneralException {
+        String key = dpg.isSceneStart() ? "channel-type.freeathome.scene-control.description" : dpg.getDescription();
+
+        return String.format("(%s) %s", deviceChannel.getChannelLabel(),
+                i18nProvider.getText(bundle, key, "-", locale));
+    }
+
+    private void updateSceneChannel(ChannelUID channelUID, ChannelTypeUID channelTypeUID,
+            FreeAtHomeDeviceChannel deviceChannel, FreeAtHomeDatapointGroup dpg) throws FreeAtHomeGeneralException {
+        Channel channel = getThing().getChannel(channelUID);
+        if (channel == null || channelTypeUID.equals(channel.getChannelTypeUID())) {
+            return;
+        }
+
+        // the second case is a Thing that was changed from a scene to another device
+        if (dpg.isSceneStart() || SCENE_CONTROL_CHANNEL_TYPE_UID.equals(channel.getChannelTypeUID())) {
+            Map<String, String> properties = new HashMap<>(channel.getProperties());
+            properties.putAll(channelProperties(dpg));
+            Channel replacement = ChannelBuilder.create(channel).withType(channelTypeUID).withProperties(properties)
+                    .withDescription(channelDescription(deviceChannel, dpg)).build();
+            List<Channel> channels = new ArrayList<>(getThing().getChannels());
+            channels.set(channels.indexOf(channel), replacement);
+
+            updateThing(editThing().withChannels(channels).build());
         }
     }
 
