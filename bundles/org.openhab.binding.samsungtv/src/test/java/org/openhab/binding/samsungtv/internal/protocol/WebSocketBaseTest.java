@@ -45,6 +45,7 @@ import org.openhab.core.io.net.http.WebSocketFactory;
 public class WebSocketBaseTest {
 
     private static final URI REMOTE_URI = URI.create("wss://192.168.1.10:8002/api/v2/channels/samsung.remote.control");
+    private static final URI REMOTE_URI_WITH_TOKEN = URI.create(REMOTE_URI + "?token=12345678");
 
     private final List<ClientUpgradeRequest> requests = new ArrayList<>();
     private final List<CompletableFuture<Session>> upgrades = new ArrayList<>();
@@ -172,6 +173,38 @@ public class WebSocketBaseTest {
         webSocketRemote.connect(REMOTE_URI);
         beforePendingCheck = () -> completeUpgrade(0);
         webSocketRemote.connect(REMOTE_URI);
+
+        assertEquals(1, requests.size());
+    }
+
+    @Test
+    public void retryUsesTheTokenReceivedWhileTheUpgradeWasPending() throws Exception {
+        webSocketRemote.connect(REMOTE_URI);
+        webSocketRemote.connect(REMOTE_URI_WITH_TOKEN);
+        failUpgrade(0);
+
+        assertEquals(2, requests.size());
+        assertEquals(REMOTE_URI_WITH_TOKEN, requests.get(1).getRequestURI());
+    }
+
+    @Test
+    public void reconnectUsesTheTokenReceivedWhileConnected() throws Exception {
+        webSocketRemote.connect(REMOTE_URI);
+        completeUpgrade(0);
+        webSocketRemote.connect(REMOTE_URI_WITH_TOKEN);
+        assertEquals(1, requests.size());
+
+        webSocketRemote.onWebSocketClose(1006, "Disconnected");
+        assertEquals(2, requests.size());
+        assertEquals(REMOTE_URI_WITH_TOKEN, requests.get(1).getRequestURI());
+    }
+
+    @Test
+    public void closedWebSocketDoesNotReconnect() throws Exception {
+        webSocketRemote.connect(REMOTE_URI);
+        completeUpgrade(0);
+        webSocketRemote.close();
+        webSocketRemote.onWebSocketClose(1006, "Disconnected");
 
         assertEquals(1, requests.size());
     }
