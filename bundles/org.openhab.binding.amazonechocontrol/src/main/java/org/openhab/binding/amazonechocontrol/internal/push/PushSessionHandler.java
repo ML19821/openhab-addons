@@ -51,7 +51,7 @@ public class PushSessionHandler implements Session.Listener {
     @Override
     public void onFailure(@NonNullByDefault({}) Session session, @NonNullByDefault({}) Throwable failure,
             @NonNullByDefault({}) Callback callback) {
-        logger.warn("Session {} failed: {}", session.hashCode(), failure.toString());
+        logger.debug("Session {} failed: {}", session.hashCode(), failure.toString());
         listener.onSessionFailed(session.hashCode());
         callback.succeeded();
     }

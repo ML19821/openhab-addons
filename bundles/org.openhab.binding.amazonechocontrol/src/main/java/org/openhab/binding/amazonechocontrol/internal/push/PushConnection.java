@@ -22,6 +22,7 @@ import java.time.Duration;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -65,10 +66,11 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
     private final Gson gson;
     private final Listener listener;
     private final ScheduledExecutorService scheduler;
-    private final Duration minReconnectInterval;
+    private final LongSupplier nanoClock;
 
     private State state = CLOSED;
     private @Nullable Session session;
+    private volatile @Nullable Promise<Session> pendingSession;
     private @Nullable ScheduledFuture<?> waitForPing;
     private @Nullable ScheduledFuture<?> scheduledClose;
     private volatile long openedNanos;
@@ -76,24 +78,20 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
     private volatile Duration reconnectPause = Duration.ZERO;
 
     public PushConnection(HTTP2Client http2Client, Gson gson, Listener listener, ScheduledExecutorService scheduler) {
-        this(http2Client, gson, listener, scheduler, MIN_RECONNECT_INTERVAL);
+        this(http2Client, gson, listener, scheduler, System::nanoTime);
     }
 
     PushConnection(HTTP2Client http2Client, Gson gson, Listener listener, ScheduledExecutorService scheduler,
-            Duration minReconnectInterval) {
+            LongSupplier nanoClock) {
         this.http2Client = http2Client;
         this.gson = gson;
         this.listener = listener;
         this.scheduler = scheduler;
-        this.minReconnectInterval = minReconnectInterval;
+        this.nanoClock = nanoClock;
     }
 
     public State getState() {
         return state;
-    }
-
-    Duration getReconnectPause() {
-        return reconnectPause;
     }
 
     private void setState(State newState) {
@@ -114,7 +112,7 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
             logger.debug("Not reconnecting yet, the last push connection failed");
             return;
         }
-        openedNanos = System.nanoTime();
+        openedNanos = nanoClock.getAsLong();
         setState(State.CONNECTING);
 
         String host = switch (amazonSite) {
@@ -127,12 +125,11 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
         InetSocketAddress address = new InetSocketAddress(host, 443);
         PushSessionHandler sessionHandler = new PushSessionHandler(this);
         Promise.Completable<Session> sessionPromise = new Promise.Completable<>();
+        pendingSession = sessionPromise;
         sessionPromise.orTimeout(CONNECTION_TIMEOUT, TimeUnit.SECONDS).handle((newSession, throwable) -> {
             if (throwable != null) {
-                onConnectFailed(throwable.toString());
-            } else {
-                logger.trace("Created session with hash {}.", newSession.hashCode());
-                this.session = newSession;
+                onConnectFailed(sessionPromise, throwable.toString());
+            } else if (acceptSession(sessionPromise, newSession)) {
                 openPushStream(newSession, host, accessToken);
             }
             return null;
@@ -140,8 +137,23 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
         http2Client.connect(http2Client.getBean(Client.class), address, sessionHandler, sessionPromise);
     }
 
-    private synchronized void onConnectFailed(String reason) {
-        pauseReconnect(minReconnectInterval, reason);
+    private synchronized boolean acceptSession(Promise<Session> sessionPromise, Session newSession) {
+        if (!sessionPromise.equals(pendingSession)) {
+            logger.debug("Closing session {}, it was opened too late", newSession.hashCode());
+            newSession.close(ErrorCode.NO_ERROR.code, null, Callback.NOOP);
+            return false;
+        }
+        logger.trace("Created session with hash {}.", newSession.hashCode());
+        this.session = newSession;
+        return true;
+    }
+
+    private synchronized void onConnectFailed(Promise<Session> sessionPromise, String reason) {
+        if (!sessionPromise.equals(pendingSession)) {
+            logger.debug("Ignoring the failure of an abandoned connect: {}", reason);
+            return;
+        }
+        pauseReconnect(MIN_RECONNECT_INTERVAL, reason);
         setState(FAILED);
         closeCurrentSession();
     }
@@ -167,6 +179,7 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
         cancelWaitForPing();
         cancelScheduledClose();
         setState(State.DISCONNECTING);
+        pendingSession = null;
         Session session = this.session;
         this.session = null;
         if (session != null) {
@@ -222,14 +235,14 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
     }
 
     private void updateReconnectPause(String reason) {
-        boolean endedEarly = elapsedSince(openedNanos).compareTo(minReconnectInterval) < 0;
-        pauseReconnect(endedEarly ? longerPause(reconnectPause, minReconnectInterval) : Duration.ZERO, reason);
+        boolean endedEarly = elapsedSince(openedNanos).compareTo(MIN_RECONNECT_INTERVAL) < 0;
+        pauseReconnect(endedEarly ? longerPause(reconnectPause) : Duration.ZERO, reason);
     }
 
     private void pauseReconnect(Duration pause, String reason) {
         boolean firstFailure = reconnectPause.isZero() && !pause.isZero();
         reconnectPause = pause;
-        endedNanos = System.nanoTime();
+        endedNanos = nanoClock.getAsLong();
         if (firstFailure) {
             logger.warn("Push connection failed ({}), next attempt after {} s at the earliest", reason,
                     reconnectPause.toSeconds());
@@ -239,16 +252,16 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
         }
     }
 
-    static Duration longerPause(Duration pause, Duration firstPause) {
-        Duration doubled = pause.multipliedBy(2);
-        if (doubled.compareTo(firstPause) < 0) {
-            return firstPause;
+    private static Duration longerPause(Duration pause) {
+        if (pause.isZero()) {
+            return MIN_RECONNECT_INTERVAL;
         }
+        Duration doubled = pause.multipliedBy(2);
         return doubled.compareTo(MAX_RECONNECT_PAUSE) < 0 ? doubled : MAX_RECONNECT_PAUSE;
     }
 
-    private static Duration elapsedSince(long startNanos) {
-        return Duration.ofNanos(System.nanoTime() - startNanos);
+    private Duration elapsedSince(long startNanos) {
+        return Duration.ofNanos(nanoClock.getAsLong() - startNanos);
     }
 
     @Override
@@ -258,7 +271,7 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
             return;
         }
         cancelScheduledClose();
-        long remainingNanos = minReconnectInterval.toNanos() - (System.nanoTime() - openedNanos);
+        long remainingNanos = MIN_RECONNECT_INTERVAL.minus(elapsedSince(openedNanos)).toNanos();
         scheduledClose = scheduler.schedule(() -> closeSession(sessionHashCode), Math.max(0, remainingNanos),
                 TimeUnit.NANOSECONDS);
     }

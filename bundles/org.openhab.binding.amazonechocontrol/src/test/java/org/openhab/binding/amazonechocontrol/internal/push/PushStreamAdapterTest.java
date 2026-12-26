@@ -17,7 +17,6 @@ import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -114,14 +113,17 @@ public class PushStreamAdapterTest {
     }
 
     @Test
+    @SuppressWarnings("null")
     public void theLastDataFrameDemandsNoFurtherData() {
-        clearInvocations(stream);
+        Stream endingStream = mock(Stream.class);
 
-        sendData(MESSAGE_PART);
-        verify(stream).demand();
+        when(endingStream.readData()).thenReturn(dataOf(MESSAGE_PART.getBytes(StandardCharsets.UTF_8), false));
+        adapter.onDataAvailable(endingStream);
+        verify(endingStream).demand();
 
-        sendLastData(MESSAGE_PART);
-        verify(stream).demand();
+        when(endingStream.readData()).thenReturn(dataOf(MESSAGE_PART.getBytes(StandardCharsets.UTF_8), true));
+        adapter.onDataAvailable(endingStream);
+        verify(endingStream).demand();
         assertThat(endReasons, contains("stream ended"));
         assertThat(receivedUpdates, hasSize(2));
         assertThat(releasedFrames.get(), is(2));
@@ -344,24 +346,19 @@ public class PushStreamAdapterTest {
         sendData(content.getBytes(StandardCharsets.UTF_8));
     }
 
-    private void sendLastData(String content) {
-        sendFrame(new DataFrame(1, ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8)), true));
-    }
-
     private void sendData(byte[] content) {
-        sendFrame(new DataFrame(1, ByteBuffer.wrap(content), false));
+        when(stream.readData()).thenReturn(dataOf(content, false));
+        adapter.onDataAvailable(stream);
     }
 
-    private void sendFrame(DataFrame frame) {
-        Stream.Data data = new Stream.Data(frame) {
+    private Stream.Data dataOf(byte[] content, boolean endStream) {
+        return new Stream.Data(new DataFrame(1, ByteBuffer.wrap(content), endStream)) {
             @Override
             public boolean release() {
                 releasedFrames.incrementAndGet();
                 return true;
             }
         };
-        when(stream.readData()).thenReturn(data);
-        adapter.onDataAvailable(stream);
     }
 
     private HeadersFrame headersFrame(String contentType) {
