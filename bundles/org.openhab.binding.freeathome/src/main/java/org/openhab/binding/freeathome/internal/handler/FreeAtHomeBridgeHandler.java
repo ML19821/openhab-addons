@@ -74,6 +74,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import com.google.gson.Strictness;
 import com.google.gson.stream.JsonReader;
 
@@ -97,7 +98,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
     private @Nullable WebSocketClient websocketClient = null;
     volatile @Nullable FreeAtHomeWebsocketMonitorThread socketMonitor = null;
     private boolean disposed = false;
-    private Object currentInitialization = new Object();
+    private volatile Object currentInitialization = new Object();
     private volatile @Nullable Session websocketSession = null;
     private volatile @Nullable FreeAtHomeWebsocketListener websocketListener = null;
 
@@ -112,12 +113,17 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
     private String sysapVersion = "";
 
     private final AtomicBoolean httpConnectionOK = new AtomicBoolean(false);
+    private final AtomicBoolean sysapCheckRunning = new AtomicBoolean(false);
     private volatile long lastReceivedTime = 0;
 
     int numberOfComponents = 0;
 
     private static final int SYSAP_UNREACHABLE = -1;
+    private static final int NO_HTTP_STATUS = 0;
     private static final int BRIDGE_HTTP_TIMEOUT = 15; // Seconds
+    private static final int BRIDGE_HTTP_TOTAL_TIMEOUT = 60; // Seconds
+    // Long enough for the requests of devices that wait for the connection in front of a check
+    private static final int BRIDGE_HTTP_CHECK_TOTAL_TIMEOUT = 2 * BRIDGE_HTTP_TOTAL_TIMEOUT; // Seconds
     private static final int BRIDGE_WEBSOCKET_RECONNECT_DELAY = 5; // Seconds
     private static final int BRIDGE_REJECTED_RECONNECT_DELAY = 90; // Seconds
     private static final int BRIDGE_WEBSOCKET_TIMEOUT = 90; // Seconds
@@ -143,6 +149,74 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
         return List.of(FreeAtHomeDiscoveryService.class);
     }
 
+    private ContentResponse send(Request request) throws InterruptedException, ExecutionException, TimeoutException {
+        Object initialization = currentInitialization;
+        try {
+            // The total timeout includes the time that a request waits for the only connection
+            ContentResponse response = request.idleTimeout(BRIDGE_HTTP_TIMEOUT, TimeUnit.SECONDS)
+                    .timeout(BRIDGE_HTTP_TOTAL_TIMEOUT, TimeUnit.SECONDS).send();
+            if (response.getStatus() == HttpStatus.UNAUTHORIZED_401) {
+                startSysapCheck(initialization);
+            }
+            return response;
+        } catch (ExecutionException | TimeoutException e) {
+            int httpStatus = httpStatusOf(e.getCause());
+            if (httpStatus == NO_HTTP_STATUS || httpStatus == HttpStatus.UNAUTHORIZED_401) {
+                startSysapCheck(initialization);
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * Tells a SysAP that answers nothing or rejects the credentials from one that only failed a single request.
+     */
+    private void startSysapCheck(Object initialization) {
+        if (getThing().getStatus() == ThingStatus.ONLINE && initialization.equals(currentInitialization)
+                && sysapCheckRunning.compareAndSet(false, true)) {
+            newSysapCheck().send(result -> {
+                Throwable failure = result.getFailure();
+                finishSysapCheck(initialization,
+                        failure == null ? result.getResponse().getStatus() : httpStatusOf(failure));
+                sysapCheckRunning.set(false);
+            });
+        }
+    }
+
+    /**
+     * After a failed check the monitor thread connects again once the SysAP accepts a request.
+     */
+    private void finishSysapCheck(Object initialization, int httpStatus) {
+        logger.debug("SysAP check after a failed request ended with status {}", httpStatus);
+        if (httpStatus != NO_HTTP_STATUS && httpStatus != HttpStatus.UNAUTHORIZED_401) {
+            return;
+        }
+        synchronized (this) {
+            if (!initialization.equals(currentInitialization)) {
+                return;
+            }
+            httpConnectionOK.set(false);
+            reportHttpFailure(httpStatus);
+            Session localSession = websocketSession;
+            websocketSession = null;
+            if (localSession != null) {
+                localSession.close(StatusCode.NORMAL, "SysAP check failed", Callback.NOOP);
+            }
+        }
+    }
+
+    private Request newSysapCheck() {
+        httpClient.getAuthenticationStore()
+                .addAuthenticationResult(new BasicAuthentication.BasicResult(URI.create(baseUrl), username, password));
+        return httpClient.newRequest(baseUrl + BRIDGE_URL_GETDEVICELIST)
+                .idleTimeout(BRIDGE_HTTP_TIMEOUT, TimeUnit.SECONDS)
+                .timeout(BRIDGE_HTTP_CHECK_TOTAL_TIMEOUT, TimeUnit.SECONDS);
+    }
+
+    private static int httpStatusOf(@Nullable Throwable failure) {
+        return failure instanceof HttpResponseException refusal ? refusal.getResponse().getStatus() : NO_HTTP_STATUS;
+    }
+
     /**
      * Method to fetch SysApp Version
      */
@@ -157,7 +231,8 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
                 return false;
             }
 
-            ContentResponse response = req.timeout(BRIDGE_HTTP_TIMEOUT, TimeUnit.SECONDS).send();
+            ContentResponse response = req.idleTimeout(BRIDGE_HTTP_TIMEOUT, TimeUnit.SECONDS)
+                    .timeout(BRIDGE_HTTP_CHECK_TOTAL_TIMEOUT, TimeUnit.SECONDS).send();
 
             if (response.getStatus() != HttpStatus.OK_200) {
                 logger.debug("HTTP request failed in fetchSysapVersion with status [{}] and reason [{}]",
@@ -239,7 +314,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
                         "Invalid request object in getDeviceDeviceList with the URL [ " + url + " ]");
             }
 
-            ContentResponse response = req.send();
+            ContentResponse response = send(req);
 
             // Get component List
             String componentListString = response.getContentAsString();
@@ -302,7 +377,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
         String url = baseUrl + "/rest/device/" + sysApUID + "/" + id;
 
         try {
-            ContentResponse response = httpClient.newRequest(url).timeout(BRIDGE_HTTP_TIMEOUT, TimeUnit.SECONDS).send();
+            ContentResponse response = send(httpClient.newRequest(url));
 
             if (response.getStatus() != HttpStatus.OK_200) {
                 throw new FreeAtHomeHttpCommunicationException(response.getStatus(),
@@ -343,52 +418,33 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
                         "Invalid request object in getDatapoint with the URL [ " + url + " ]");
             }
 
-            ContentResponse response = req.send();
+            ContentResponse response = send(req);
 
             if (response.getStatus() != HttpStatus.OK_200) {
-                logger.warn("HTTP request failed in getDatapoint with status [{}] and reason [{}]",
+                logger.debug("HTTP request failed in getDatapoint with status [{}] and reason [{}]",
                         response.getStatus(), response.getReason());
                 throw new FreeAtHomeHttpCommunicationException(response.getStatus(), response.getReason());
             }
 
-            String deviceString = response.getContentAsString();
-
-            JsonReader reader = new JsonReader(new StringReader(deviceString));
-            reader.setStrictness(Strictness.LENIENT);
-            JsonElement jsonTree = JsonParser.parseReader(reader);
-
-            if (!jsonTree.isJsonObject()) {
-                throw new FreeAtHomeHttpCommunicationException(0,
-                        "No data is received by getDatapoint with the URL [ " + url + " ]");
+            if (JsonParser.parseString(response.getContentAsString()) instanceof JsonObject answer
+                    && answer.get(sysApUID) instanceof JsonObject sysAp
+                    && sysAp.get("values") instanceof JsonArray values && !values.isEmpty()
+                    && values.get(0) instanceof JsonPrimitive value) {
+                return value.getAsString().isEmpty() ? "0" : value.getAsString();
             }
 
-            JsonObject jsonObject = jsonTree.getAsJsonObject();
-
-            jsonObject = jsonObject.getAsJsonObject(sysApUID);
-            JsonArray jsonValueArray = jsonObject.getAsJsonArray("values");
-
-            JsonElement element = jsonValueArray.get(0);
-            String value = element.getAsString();
-
-            if (value.isEmpty()) {
-                value = "0";
-            }
-
-            return value;
+            throw new FreeAtHomeHttpCommunicationException(response.getStatus(),
+                    "No data is received by getDatapoint with the URL [ " + url + " ]");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
 
             throw new FreeAtHomeHttpCommunicationException(0,
                     "Http communication interrupted [ " + e.getMessage() + " ]");
         } catch (ExecutionException | TimeoutException e) {
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
-
-            throw new FreeAtHomeHttpCommunicationException(0,
+            throw new FreeAtHomeHttpCommunicationException(httpStatusOf(e.getCause()),
                     "Http communication timout or execution interrupted [ " + e.getMessage() + " ]");
         } catch (JsonParseException e) {
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
-
-            throw new FreeAtHomeHttpCommunicationException(0,
+            throw new FreeAtHomeHttpCommunicationException(HttpStatus.OK_200,
                     "Invalid JSON file is received by getDatapoint with the URL [ " + e.getMessage() + " ]");
         }
     }
@@ -413,7 +469,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
 
             logger.debug("Set datapoint by url: {} value: {}", url, valueString);
 
-            ContentResponse response = req.send();
+            ContentResponse response = send(req);
 
             if (response.getStatus() != HttpStatus.OK_200) {
                 throw new FreeAtHomeHttpCommunicationException(response.getStatus(), response.getReason());
@@ -424,9 +480,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
             throw new FreeAtHomeHttpCommunicationException(0,
                     "Http communication interrupted [ " + e.getMessage() + " ]");
         } catch (ExecutionException | TimeoutException e) {
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
-
-            throw new FreeAtHomeHttpCommunicationException(0,
+            throw new FreeAtHomeHttpCommunicationException(httpStatusOf(e.getCause()),
                     "Http communication interrupted [ " + e.getMessage() + " ]");
         }
 
@@ -548,11 +602,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
         int status = SYSAP_UNREACHABLE;
 
         try {
-            httpClient.getAuthenticationStore().addAuthenticationResult(
-                    new BasicAuthentication.BasicResult(URI.create(baseUrl), username, password));
-
-            status = httpClient.newRequest(baseUrl + BRIDGE_URL_GETDEVICELIST)
-                    .timeout(BRIDGE_HTTP_TIMEOUT, TimeUnit.SECONDS).send().getStatus();
+            status = newSysapCheck().send().getStatus();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (ExecutionException e) {
@@ -1090,7 +1140,8 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
             logger.debug("WebSocket connection to SysAP established successfully, timeout: {} ms",
                     localSession.getIdleTimeout());
 
-            updateConnectionStatus(listener);
+            // The session would run into its idle timeout while this thread waits for the version
+            scheduler.execute(() -> updateConnectionStatus(listener));
         } else {
             logger.debug("Socket Connected - Timeout (invalid) - session: (invalid)");
         }
