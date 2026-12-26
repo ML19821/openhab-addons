@@ -230,7 +230,10 @@ public class FreeAtHomeDeviceChannel {
                 logger.debug("Scene trigger channel - Channel FID: 0x{}", channelFunctionID);
 
                 FreeAtHomeDatapointGroup newDatapointGroup = new FreeAtHomeDatapointGroup();
-                newDatapointGroup.addDatapointToGroup(DatapointDirection.OUTPUT, 4, channelId, channelObject);
+                newDatapointGroup.addDatapointToGroup(DatapointDirection.OUTPUT, PAIRING_ID_SCENE_CONTROL, channelId,
+                        channelObject);
+                newDatapointGroup.addDatapointToGroup(DatapointDirection.OUTPUT_AS_INPUT, PAIRING_ID_SCENE_CONTROL,
+                        channelId, channelObject);
 
                 addDatapointGroup(newDatapointGroup);
 

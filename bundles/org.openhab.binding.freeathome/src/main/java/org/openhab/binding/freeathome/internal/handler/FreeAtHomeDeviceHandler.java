@@ -41,6 +41,7 @@ import org.openhab.binding.freeathome.internal.util.UidUtils;
 import org.openhab.binding.freeathome.internal.valuestateconverter.ValueStateConverter;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.i18n.TranslationProvider;
+import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.StopMoveType;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.thing.Bridge;
@@ -311,6 +312,11 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             logger.debug("Invalid parameter in handleSetCommand - DeviceId - {} - at channel {}", device.getDeviceId(),
                     channelUID.getAsString());
 
+            return;
+        }
+
+        if (device.isScene() && command != OnOffType.ON) {
+            logger.debug("Command {} ignored, scene {} is started by ON", command, device.getDeviceId());
             return;
         }
 
@@ -735,9 +741,23 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
                 // add the datapoint group to the mapping channel
                 mapChannelUID.put(channelUID, dpg);
 
+                if (device.isScene()) {
+                    replaceChannelType(channelUID, channelTypeUID);
+                }
+
                 logger.debug("Thing channelType reloaded - Device: {} - channelTypeUID: {}",
                         device.getDeviceId() + device.getDeviceLabel(), channelTypeUID.getAsString());
             }
+        }
+    }
+
+    private void replaceChannelType(ChannelUID channelUID, ChannelTypeUID channelTypeUID) {
+        Channel channel = getThing().getChannel(channelUID);
+
+        if (channel != null && !channelTypeUID.equals(channel.getChannelTypeUID())) {
+            Channel replacement = ChannelBuilder.create(channel).withType(channelTypeUID).build();
+
+            updateThing(editThing().withoutChannel(channelUID).withChannel(replacement).build());
         }
     }
 
