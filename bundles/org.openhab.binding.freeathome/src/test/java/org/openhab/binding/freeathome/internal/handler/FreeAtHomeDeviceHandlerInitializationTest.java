@@ -12,10 +12,15 @@
  */
 package org.openhab.binding.freeathome.internal.handler;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -23,16 +28,26 @@ import static org.mockito.Mockito.when;
 import static org.openhab.binding.freeathome.internal.FreeAtHomeBindingConstants.BRIDGE_TYPE_UID;
 import static org.openhab.binding.freeathome.internal.FreeAtHomeBindingConstants.DEVICE_TYPE_UID;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.function.Consumer;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jetty.http.HttpStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.MockedStatic;
 import org.openhab.binding.freeathome.internal.datamodel.FreeAtHomeDeviceDescription;
 import org.openhab.binding.freeathome.internal.type.FreeAtHomeChannelTypeProvider;
 import org.openhab.binding.freeathome.internal.util.FreeAtHomeHttpCommunicationException;
+import org.openhab.core.common.ThreadPoolManager;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.i18n.TranslationProvider;
@@ -58,6 +73,8 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
     private static final ThingUID DEVICE_UID = new ThingUID(DEVICE_TYPE_UID, "test");
     private static final String DEVICE_ID = "ABB0001";
 
+    private final ScheduledExecutorService scheduler = mock(ScheduledExecutorService.class);
+    private final List<Runnable> retries = new ArrayList<>();
     private @NonNullByDefault({}) Thing thing;
     private @NonNullByDefault({}) ThingHandlerCallback callback;
     private @NonNullByDefault({}) FreeAtHomeBridgeHandler bridgeHandler;
@@ -91,8 +108,20 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
         LocaleProvider localeProvider = mock(LocaleProvider.class);
         when(localeProvider.getLocale()).thenReturn(Locale.GERMAN);
 
-        handler = new FreeAtHomeDeviceHandler(thing, mock(FreeAtHomeChannelTypeProvider.class),
-                mock(TranslationProvider.class), localeProvider);
+        doAnswer(invocation -> {
+            invocation.getArgument(0, Runnable.class).run();
+            return null;
+        }).when(scheduler).submit(any(Runnable.class));
+        doAnswer(invocation -> {
+            retries.add(invocation.getArgument(0));
+            return mock(ScheduledFuture.class);
+        }).when(scheduler).schedule(any(Runnable.class), anyLong(), any());
+
+        try (MockedStatic<ThreadPoolManager> threadPools = mockStatic(ThreadPoolManager.class)) {
+            threadPools.when(() -> ThreadPoolManager.getScheduledPool(anyString())).thenReturn(scheduler);
+            handler = new FreeAtHomeDeviceHandler(thing, mock(FreeAtHomeChannelTypeProvider.class),
+                    mock(TranslationProvider.class), localeProvider);
+        }
         handler.setCallback(callback);
     }
 
@@ -134,5 +163,87 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
 
         verify(bridgeHandler, never()).registerDeviceStateListener(any(), any());
         verify(callback, never()).statusUpdated(any(), any());
+    }
+
+    @Test
+    public void deviceTheSysApDoesNotDescribeYetIsReadAgain() throws FreeAtHomeHttpCommunicationException {
+        failToDescribeTheDevice(2);
+
+        handler.initialize();
+        verifyStatus(1, ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR);
+        runRetry(1);
+        verifyStatus(2, ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR);
+        runRetry(2);
+
+        verifyStatus(1, ThingStatus.ONLINE, ThingStatusDetail.NONE);
+        verifyStatus(1, ThingStatus.UNKNOWN, ThingStatusDetail.NONE);
+        verify(bridgeHandler).registerDeviceStateListener(DEVICE_ID, handler);
+        assertEquals(2, retries.size(), "An initialized device must not be read again");
+    }
+
+    @ParameterizedTest
+    @MethodSource("eventsThatOutdateARetry")
+    public void outdatedRetryDoesNotReadTheDevice(Consumer<FreeAtHomeDeviceHandler> event)
+            throws FreeAtHomeHttpCommunicationException {
+        failToDescribeTheDevice(1);
+        handler.initialize();
+
+        event.accept(handler);
+        runRetry(1);
+
+        verifyStatus(0, ThingStatus.ONLINE, ThingStatusDetail.NONE);
+        verify(bridgeHandler, never()).registerDeviceStateListener(any(), any());
+    }
+
+    static List<Consumer<FreeAtHomeDeviceHandler>> eventsThatOutdateARetry() {
+        return List.of(FreeAtHomeDeviceHandler::dispose, FreeAtHomeDeviceHandler::onDeviceRemoved, handler -> handler
+                .bridgeStatusChanged(new ThingStatusInfo(ThingStatus.OFFLINE, ThingStatusDetail.NONE, null)));
+    }
+
+    @Test
+    public void removedDeviceComesBackWhenItIsAdded() {
+        handler.onDeviceRemoved();
+        verifyStatus(1, ThingStatus.OFFLINE, ThingStatusDetail.GONE);
+        when(thing.getStatus()).thenReturn(ThingStatus.OFFLINE);
+
+        handler.onDeviceAdded();
+
+        verifyStatus(1, ThingStatus.ONLINE, ThingStatusDetail.NONE);
+    }
+
+    @Test
+    public void addedDeviceThatIsOnlineIsLeftAlone() {
+        when(thing.getStatus()).thenReturn(ThingStatus.ONLINE);
+
+        handler.onDeviceAdded();
+
+        verify(callback, never()).statusUpdated(any(), any());
+    }
+
+    @Test
+    public void addedDeviceIsIgnoredAfterDispose() {
+        handler.dispose();
+
+        handler.onDeviceAdded();
+
+        verify(callback, never()).statusUpdated(any(), any());
+    }
+
+    private void failToDescribeTheDevice(int times) throws FreeAtHomeHttpCommunicationException {
+        FreeAtHomeDeviceDescription description = bridgeHandler.getFreeatHomeDeviceDescription(DEVICE_ID);
+        FreeAtHomeHttpCommunicationException[] failures = new FreeAtHomeHttpCommunicationException[times];
+        Arrays.fill(failures, new FreeAtHomeHttpCommunicationException(HttpStatus.NOT_FOUND_404, "Not Found"));
+
+        when(bridgeHandler.getFreeatHomeDeviceDescription(DEVICE_ID)).thenThrow(failures).thenReturn(description);
+    }
+
+    private void runRetry(int number) {
+        assertEquals(number, retries.size(), "Number of scheduled retries");
+        retries.get(number - 1).run();
+    }
+
+    private void verifyStatus(int times, ThingStatus status, ThingStatusDetail detail) {
+        verify(callback, times(times)).statusUpdated(eq(thing), argThat(
+                statusInfo -> statusInfo.getStatus() == status && statusInfo.getStatusDetail() == detail));
     }
 }
