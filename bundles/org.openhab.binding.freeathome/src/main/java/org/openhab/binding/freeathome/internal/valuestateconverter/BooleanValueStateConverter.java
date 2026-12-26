@@ -12,6 +12,8 @@
  */
 package org.openhab.binding.freeathome.internal.valuestateconverter;
 
+import java.math.BigDecimal;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.OnOffType;
@@ -28,7 +30,7 @@ public class BooleanValueStateConverter implements ValueStateConverter {
 
     @Override
     public State convertToState(String value) {
-        return OnOffType.from(new DecimalType(value).intValue() == 1);
+        return OnOffType.from(new DecimalType(value).toBigDecimal().compareTo(BigDecimal.ONE) == 0);
     }
 
     @Override
