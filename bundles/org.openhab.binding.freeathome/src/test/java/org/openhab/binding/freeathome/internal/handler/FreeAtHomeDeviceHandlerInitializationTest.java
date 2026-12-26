@@ -65,6 +65,8 @@ import org.openhab.core.thing.ThingStatusInfo;
 import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.ThingHandlerCallback;
 
+import com.google.gson.JsonParser;
+
 /**
  * Tests that only the current initialization run reaches the outside world, because a run left over from a previous
  * configuration would otherwise keep the old device id registered on the bridge, and a later devicesRemoved event for
@@ -259,6 +261,28 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
         handler.onDeviceAdded();
 
         verify(callback, never()).statusUpdated(any(), any());
+    }
+
+    @Test
+    public void retryKeepsAnUnresponsiveDeviceOfflineUntilItResponds() throws FreeAtHomeHttpCommunicationException {
+        when(bridgeHandler.getFreeatHomeDeviceDescription(DEVICE_ID))
+                .thenThrow(new FreeAtHomeHttpCommunicationException(HttpStatus.NOT_FOUND_404, "Not Found"))
+                .thenReturn(new FreeAtHomeDeviceDescription(JsonParser.parseString("""
+                        { "%s": { "interface": "RF", "unresponsive": true } }
+                        """.formatted(DEVICE_ID)).getAsJsonObject(), DEVICE_ID));
+
+        handler.initialize();
+        runSubmittedJob();
+        runRetry(1);
+        when(thing.getStatusInfo()).thenReturn(new ThingStatusInfo(ThingStatus.OFFLINE,
+                ThingStatusDetail.COMMUNICATION_ERROR, null));
+
+        verifyStatus(0, ThingStatus.ONLINE, ThingStatusDetail.NONE);
+        verifyStatus(2, ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR);
+        assertEquals(1, retries.size(), "An unresponsive device must not be read again");
+
+        handler.onDeviceUnresponsiveChanged(false);
+        verifyStatus(1, ThingStatus.ONLINE, ThingStatusDetail.NONE);
     }
 
     private void failToDescribeTheDevice(int times) throws FreeAtHomeHttpCommunicationException {
