@@ -44,6 +44,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
@@ -242,13 +243,39 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
     }
 
     @Test
-    @SuppressWarnings("null")
     public void addedDeviceThatIsOnlineIsLeftAlone() {
+        handler.initialize();
+        runSubmittedJob();
         when(thing.getStatus()).thenReturn(ThingStatus.ONLINE);
 
         handler.onDeviceAdded();
 
-        verify(callback, never()).statusUpdated(any(), any());
+        assertEquals(0, submittedJobs.size(), "The device was already read");
+    }
+
+    @ParameterizedTest
+    @MethodSource("interruptions")
+    public void deviceIsReadAgainAlthoughACommandSetItOnline(Consumer<FreeAtHomeDeviceHandler> end,
+            Consumer<FreeAtHomeDeviceHandler> comeback) {
+        handler.initialize();
+        runSubmittedJob();
+
+        end.accept(handler);
+        when(thing.getStatus()).thenReturn(ThingStatus.ONLINE);
+        comeback.accept(handler);
+        runSubmittedJob();
+
+        verify(bridgeHandler, times(2)).registerDeviceStateListener(DEVICE_ID, handler);
+    }
+
+    static List<Arguments> interruptions() {
+        Consumer<FreeAtHomeDeviceHandler> removed = FreeAtHomeDeviceHandler::onDeviceRemoved;
+        Consumer<FreeAtHomeDeviceHandler> added = FreeAtHomeDeviceHandler::onDeviceAdded;
+        Consumer<FreeAtHomeDeviceHandler> bridgeOffline = handler -> handler
+                .bridgeStatusChanged(new ThingStatusInfo(ThingStatus.OFFLINE, ThingStatusDetail.NONE, null));
+        Consumer<FreeAtHomeDeviceHandler> bridgeOnline = handler -> handler
+                .bridgeStatusChanged(new ThingStatusInfo(ThingStatus.ONLINE, ThingStatusDetail.NONE, null));
+        return List.of(Arguments.of(removed, added), Arguments.of(bridgeOffline, bridgeOnline));
     }
 
     @Test
