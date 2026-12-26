@@ -41,6 +41,7 @@ import org.openhab.binding.freeathome.internal.util.UidUtils;
 import org.openhab.binding.freeathome.internal.valuestateconverter.ValueStateConverter;
 import org.openhab.core.i18n.LocaleProvider;
 import org.openhab.core.i18n.TranslationProvider;
+import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.StopMoveType;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.thing.Bridge;
@@ -311,6 +312,11 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             logger.debug("Invalid parameter in handleSetCommand - DeviceId - {} - at channel {}", device.getDeviceId(),
                     channelUID.getAsString());
 
+            return;
+        }
+
+        if (dpg.isSceneStart() && command != OnOffType.ON) {
+            logger.debug("Command {} ignored, scene {} is started by ON", command, device.getDeviceId());
             return;
         }
 
@@ -601,18 +607,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
 
                 for (int j = 0; j < channel.getNumberOfDatapointGroup(); j++) {
                     FreeAtHomeDatapointGroup dpg = channel.getDatapointGroup(j);
-                    Map<String, String> channelProps = new HashMap<>();
-
-                    FreeAtHomeDatapoint inputDatapoint = dpg.getInputDatapoint();
                     FreeAtHomeDatapoint outputDatapoint = dpg.getOutputDatapoint();
-
-                    if (inputDatapoint != null) {
-                        channelProps.put("input", inputDatapoint.getDatapointId());
-                    }
-
-                    if (outputDatapoint != null) {
-                        channelProps.put("output", outputDatapoint.getDatapointId());
-                    }
 
                     ChannelTypeUID channelTypeUID = getOrCreateChannelType(dpg);
 
@@ -626,7 +621,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
 
                     Channel thingChannel = ChannelBuilder.create(channelUID)
                             .withAcceptedItemType(dpg.getOpenHabItemType()).withKind(ChannelKind.STATE)
-                            .withProperties(channelProps)
+                            .withProperties(channelProperties(dpg))
                             .withLabel(Objects.requireNonNull(StringUtils.capitalizeByWhitespace(channelLabel)))
                             .withDescription(channelDescription).withType(channelTypeUID).withAutoUpdatePolicy(policy)
                             .build();
@@ -735,9 +730,45 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
                 // add the datapoint group to the mapping channel
                 mapChannelUID.put(channelUID, dpg);
 
+                if (dpg.isSceneStart()) {
+                    updateSceneChannel(channelUID, channelTypeUID, dpg);
+                }
+
                 logger.debug("Thing channelType reloaded - Device: {} - channelTypeUID: {}",
                         device.getDeviceId() + device.getDeviceLabel(), channelTypeUID.getAsString());
             }
+        }
+    }
+
+    private Map<String, String> channelProperties(FreeAtHomeDatapointGroup dpg) {
+        Map<String, String> properties = new HashMap<>();
+        FreeAtHomeDatapoint inputDatapoint = dpg.getInputDatapoint();
+        FreeAtHomeDatapoint outputDatapoint = dpg.getOutputDatapoint();
+
+        if (inputDatapoint != null) {
+            properties.put("input", inputDatapoint.getDatapointId());
+        }
+
+        if (outputDatapoint != null) {
+            properties.put("output", outputDatapoint.getDatapointId());
+        }
+
+        return properties;
+    }
+
+    private void updateSceneChannel(ChannelUID channelUID, ChannelTypeUID channelTypeUID,
+            FreeAtHomeDatapointGroup dpg) {
+        Channel channel = getThing().getChannel(channelUID);
+
+        // editing the Thing over REST removes the auto update policy
+        if (channel != null && (!channelTypeUID.equals(channel.getChannelTypeUID())
+                || channel.getAutoUpdatePolicy() != AutoUpdatePolicy.VETO)) {
+            Map<String, String> properties = new HashMap<>(channel.getProperties());
+            properties.putAll(channelProperties(dpg));
+            Channel replacement = ChannelBuilder.create(channel).withType(channelTypeUID).withProperties(properties)
+                    .withAutoUpdatePolicy(AutoUpdatePolicy.VETO).build();
+
+            updateThing(editThing().withoutChannel(channelUID).withChannel(replacement).build());
         }
     }
 
