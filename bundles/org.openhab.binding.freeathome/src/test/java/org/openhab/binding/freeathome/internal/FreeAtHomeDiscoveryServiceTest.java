@@ -91,14 +91,14 @@ public class FreeAtHomeDiscoveryServiceTest {
     }
 
     @Test
-    public void failedScanRemovesNothing() {
+    public void deviceWithoutDescriptionDoesNotStopTheScan() {
         gateway.beforeFirstDevice = () -> {
             throw new FreeAtHomeHttpCommunicationException(0, "no answer");
         };
 
         scan();
 
-        assertEquals(Set.of(LAMP, DELETED, LAMP_OF_OTHER_GATEWAY), inbox.things());
+        assertEquals(Set.of(LAMP, BLIND, DELETED, LAMP_OF_OTHER_GATEWAY), inbox.things());
     }
 
     @Test
