@@ -93,6 +93,7 @@ public class FreeAtHomeDatapointGroup {
                 }
                 case INPUTOUTPUT:
                 case INPUT_AS_OUTPUT:
+                case OUTPUT_AS_INPUT:
                 case UNKNOWN:
                     break;
             }
