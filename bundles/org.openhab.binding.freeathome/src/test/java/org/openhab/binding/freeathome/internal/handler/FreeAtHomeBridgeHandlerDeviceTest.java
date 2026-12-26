@@ -13,6 +13,7 @@
 package org.openhab.binding.freeathome.internal.handler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -23,12 +24,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
+import org.eclipse.jetty.client.HttpResponseException;
 import org.eclipse.jetty.client.Request;
 import org.eclipse.jetty.http.HttpStatus;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,6 +40,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -69,7 +74,7 @@ public class FreeAtHomeBridgeHandlerDeviceTest {
     @BeforeEach
     public void setUp() {
         when(httpClient.newRequest(contains("/" + DEVICE_ID))).thenReturn(request);
-        when(request.timeout(anyLong(), any())).thenReturn(request);
+        when(request.idleTimeout(anyLong(), any())).thenReturn(request);
 
         bridgeHandler = new FreeAtHomeBridgeHandler(bridge, httpClient);
         bridgeHandler.setCallback(callback);
@@ -82,7 +87,7 @@ public class FreeAtHomeBridgeHandlerDeviceTest {
                 """.formatted(DEVICE_ID));
 
         assertEquals("Lamp", bridgeHandler.getFreeatHomeDeviceDescription(DEVICE_ID).getDeviceLabel());
-        verify(request).timeout(15, TimeUnit.SECONDS);
+        verify(request).idleTimeout(15, TimeUnit.SECONDS);
     }
 
     @ParameterizedTest
@@ -114,6 +119,52 @@ public class FreeAtHomeBridgeHandlerDeviceTest {
 
         assertTrue(Thread.interrupted(), "The interrupt must stay visible to the caller");
         verify(callback, never()).statusUpdated(any(), any());
+    }
+
+    @ParameterizedTest
+    @MethodSource("requestsForASingleValue")
+    @SuppressWarnings("null")
+    public void unansweredRequestForAValueLeavesTheGatewayOnline(ValueRequest valueRequest) throws Exception {
+        when(request.send()).thenThrow(new TimeoutException());
+
+        FreeAtHomeHttpCommunicationException failure = assertThrows(FreeAtHomeHttpCommunicationException.class,
+                () -> valueRequest.sendTo(bridgeHandler));
+
+        assertFalse(failure.hasHttpStatus());
+        verify(request).idleTimeout(15, TimeUnit.SECONDS);
+        verify(callback, never()).statusUpdated(any(), any());
+    }
+
+    @ParameterizedTest
+    @MethodSource("requestsForASingleValue")
+    public void rejectedRequestForAValueKeepsItsStatus(ValueRequest valueRequest) throws Exception {
+        when(response.getStatus()).thenReturn(HttpStatus.UNAUTHORIZED_401);
+        when(request.send()).thenThrow(new ExecutionException(new HttpResponseException("No challenge", response)));
+
+        FreeAtHomeHttpCommunicationException failure = assertThrows(FreeAtHomeHttpCommunicationException.class,
+                () -> valueRequest.sendTo(bridgeHandler));
+
+        assertEquals(HttpStatus.UNAUTHORIZED_401, failure.getErrorCode());
+    }
+
+    static List<ValueRequest> requestsForASingleValue() {
+        return List.of(gateway -> gateway.getDatapoint(DEVICE_ID, "ch0000", "odp0000"),
+                gateway -> gateway.setDatapoint(DEVICE_ID, "ch0000", "idp0000", "1"));
+    }
+
+    @FunctionalInterface
+    interface ValueRequest {
+        void sendTo(FreeAtHomeBridgeHandler gateway) throws FreeAtHomeHttpCommunicationException;
+    }
+
+    @Test
+    public void unansweredRequestForTheDeviceListEnds() throws Exception {
+        when(httpClient.newRequest(contains("devicelist"))).thenReturn(request);
+        when(request.send()).thenThrow(new TimeoutException());
+
+        assertThrows(FreeAtHomeHttpCommunicationException.class, () -> bridgeHandler.getDeviceDeviceList());
+
+        verify(request).idleTimeout(15, TimeUnit.SECONDS);
     }
 
     @Test
