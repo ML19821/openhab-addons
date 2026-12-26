@@ -46,7 +46,8 @@ public class ConnectionException extends Exception {
     }
 
     /**
-     * @return the HTTP status Amazon answered with, or 0 if the request never reached one
+     * @return the HTTP status Amazon answered with, 429 if the request was held back after such an answer, or 0 if the
+     *         request never reached one
      */
     public int getHttpStatus() {
         return httpStatus;
