@@ -143,6 +143,15 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
         return List.of(FreeAtHomeDiscoveryService.class);
     }
 
+    private ContentResponse send(Request request) throws InterruptedException, ExecutionException, TimeoutException {
+        // A total timeout would include the time that a request waits for the only connection
+        return request.idleTimeout(BRIDGE_HTTP_TIMEOUT, TimeUnit.SECONDS).send();
+    }
+
+    private static int httpStatusOf(Exception failure) {
+        return failure.getCause() instanceof HttpResponseException refusal ? refusal.getResponse().getStatus() : 0;
+    }
+
     /**
      * Method to fetch SysApp Version
      */
@@ -239,7 +248,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
                         "Invalid request object in getDeviceDeviceList with the URL [ " + url + " ]");
             }
 
-            ContentResponse response = req.send();
+            ContentResponse response = send(req);
 
             // Get component List
             String componentListString = response.getContentAsString();
@@ -302,7 +311,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
         String url = baseUrl + "/rest/device/" + sysApUID + "/" + id;
 
         try {
-            ContentResponse response = httpClient.newRequest(url).timeout(BRIDGE_HTTP_TIMEOUT, TimeUnit.SECONDS).send();
+            ContentResponse response = send(httpClient.newRequest(url));
 
             if (response.getStatus() != HttpStatus.OK_200) {
                 throw new FreeAtHomeHttpCommunicationException(response.getStatus(),
@@ -343,7 +352,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
                         "Invalid request object in getDatapoint with the URL [ " + url + " ]");
             }
 
-            ContentResponse response = req.send();
+            ContentResponse response = send(req);
 
             if (response.getStatus() != HttpStatus.OK_200) {
                 logger.warn("HTTP request failed in getDatapoint with status [{}] and reason [{}]",
@@ -381,13 +390,9 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
             throw new FreeAtHomeHttpCommunicationException(0,
                     "Http communication interrupted [ " + e.getMessage() + " ]");
         } catch (ExecutionException | TimeoutException e) {
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
-
-            throw new FreeAtHomeHttpCommunicationException(0,
+            throw new FreeAtHomeHttpCommunicationException(httpStatusOf(e),
                     "Http communication timout or execution interrupted [ " + e.getMessage() + " ]");
         } catch (JsonParseException e) {
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
-
             throw new FreeAtHomeHttpCommunicationException(0,
                     "Invalid JSON file is received by getDatapoint with the URL [ " + e.getMessage() + " ]");
         }
@@ -413,7 +418,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
 
             logger.debug("Set datapoint by url: {} value: {}", url, valueString);
 
-            ContentResponse response = req.send();
+            ContentResponse response = send(req);
 
             if (response.getStatus() != HttpStatus.OK_200) {
                 throw new FreeAtHomeHttpCommunicationException(response.getStatus(), response.getReason());
@@ -424,9 +429,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
             throw new FreeAtHomeHttpCommunicationException(0,
                     "Http communication interrupted [ " + e.getMessage() + " ]");
         } catch (ExecutionException | TimeoutException e) {
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
-
-            throw new FreeAtHomeHttpCommunicationException(0,
+            throw new FreeAtHomeHttpCommunicationException(httpStatusOf(e),
                     "Http communication interrupted [ " + e.getMessage() + " ]");
         }
 
