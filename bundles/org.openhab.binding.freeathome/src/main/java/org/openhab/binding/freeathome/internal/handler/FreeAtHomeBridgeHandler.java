@@ -74,6 +74,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import com.google.gson.Strictness;
 import com.google.gson.stream.JsonReader;
 
@@ -143,6 +144,36 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
         return List.of(FreeAtHomeDiscoveryService.class);
     }
 
+    private ContentResponse send(Request request) throws InterruptedException, ExecutionException, TimeoutException {
+        try {
+            // A total timeout would include the time that a request waits for the only connection
+            ContentResponse response = request.idleTimeout(BRIDGE_HTTP_TIMEOUT, TimeUnit.SECONDS).send();
+            checkCredentialsIfRejected(response.getStatus());
+            return response;
+        } catch (ExecutionException e) {
+            checkCredentialsIfRejected(httpStatusOf(e));
+            throw e;
+        }
+    }
+
+    /**
+     * Makes the monitor thread test the credentials, which reports them as wrong until the SysAP accepts them.
+     */
+    private void checkCredentialsIfRejected(int httpStatus) {
+        if (httpStatus != HttpStatus.UNAUTHORIZED_401) {
+            return;
+        }
+        httpConnectionOK.set(false);
+        Session localSession = websocketSession;
+        if (localSession != null) {
+            localSession.close(StatusCode.NORMAL, "Credentials rejected", Callback.NOOP);
+        }
+    }
+
+    private static int httpStatusOf(Exception failure) {
+        return failure.getCause() instanceof HttpResponseException refusal ? refusal.getResponse().getStatus() : 0;
+    }
+
     /**
      * Method to fetch SysApp Version
      */
@@ -157,6 +188,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
                 return false;
             }
 
+            // Has to end before the idle timeout of the WebSocket, which it may hold up
             ContentResponse response = req.timeout(BRIDGE_HTTP_TIMEOUT, TimeUnit.SECONDS).send();
 
             if (response.getStatus() != HttpStatus.OK_200) {
@@ -239,7 +271,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
                         "Invalid request object in getDeviceDeviceList with the URL [ " + url + " ]");
             }
 
-            ContentResponse response = req.send();
+            ContentResponse response = send(req);
 
             // Get component List
             String componentListString = response.getContentAsString();
@@ -302,7 +334,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
         String url = baseUrl + "/rest/device/" + sysApUID + "/" + id;
 
         try {
-            ContentResponse response = httpClient.newRequest(url).timeout(BRIDGE_HTTP_TIMEOUT, TimeUnit.SECONDS).send();
+            ContentResponse response = send(httpClient.newRequest(url));
 
             if (response.getStatus() != HttpStatus.OK_200) {
                 throw new FreeAtHomeHttpCommunicationException(response.getStatus(),
@@ -343,7 +375,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
                         "Invalid request object in getDatapoint with the URL [ " + url + " ]");
             }
 
-            ContentResponse response = req.send();
+            ContentResponse response = send(req);
 
             if (response.getStatus() != HttpStatus.OK_200) {
                 logger.warn("HTTP request failed in getDatapoint with status [{}] and reason [{}]",
@@ -351,44 +383,25 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
                 throw new FreeAtHomeHttpCommunicationException(response.getStatus(), response.getReason());
             }
 
-            String deviceString = response.getContentAsString();
-
-            JsonReader reader = new JsonReader(new StringReader(deviceString));
-            reader.setStrictness(Strictness.LENIENT);
-            JsonElement jsonTree = JsonParser.parseReader(reader);
-
-            if (!jsonTree.isJsonObject()) {
-                throw new FreeAtHomeHttpCommunicationException(0,
-                        "No data is received by getDatapoint with the URL [ " + url + " ]");
+            if (JsonParser.parseString(response.getContentAsString()) instanceof JsonObject answer
+                    && answer.get(sysApUID) instanceof JsonObject sysAp
+                    && sysAp.get("values") instanceof JsonArray values && !values.isEmpty()
+                    && values.get(0) instanceof JsonPrimitive value) {
+                return value.getAsString().isEmpty() ? "0" : value.getAsString();
             }
 
-            JsonObject jsonObject = jsonTree.getAsJsonObject();
-
-            jsonObject = jsonObject.getAsJsonObject(sysApUID);
-            JsonArray jsonValueArray = jsonObject.getAsJsonArray("values");
-
-            JsonElement element = jsonValueArray.get(0);
-            String value = element.getAsString();
-
-            if (value.isEmpty()) {
-                value = "0";
-            }
-
-            return value;
+            throw new FreeAtHomeHttpCommunicationException(response.getStatus(),
+                    "No data is received by getDatapoint with the URL [ " + url + " ]");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
 
             throw new FreeAtHomeHttpCommunicationException(0,
                     "Http communication interrupted [ " + e.getMessage() + " ]");
         } catch (ExecutionException | TimeoutException e) {
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
-
-            throw new FreeAtHomeHttpCommunicationException(0,
+            throw new FreeAtHomeHttpCommunicationException(httpStatusOf(e),
                     "Http communication timout or execution interrupted [ " + e.getMessage() + " ]");
         } catch (JsonParseException e) {
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
-
-            throw new FreeAtHomeHttpCommunicationException(0,
+            throw new FreeAtHomeHttpCommunicationException(HttpStatus.OK_200,
                     "Invalid JSON file is received by getDatapoint with the URL [ " + e.getMessage() + " ]");
         }
     }
@@ -413,7 +426,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
 
             logger.debug("Set datapoint by url: {} value: {}", url, valueString);
 
-            ContentResponse response = req.send();
+            ContentResponse response = send(req);
 
             if (response.getStatus() != HttpStatus.OK_200) {
                 throw new FreeAtHomeHttpCommunicationException(response.getStatus(), response.getReason());
@@ -424,9 +437,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
             throw new FreeAtHomeHttpCommunicationException(0,
                     "Http communication interrupted [ " + e.getMessage() + " ]");
         } catch (ExecutionException | TimeoutException e) {
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
-
-            throw new FreeAtHomeHttpCommunicationException(0,
+            throw new FreeAtHomeHttpCommunicationException(httpStatusOf(e),
                     "Http communication interrupted [ " + e.getMessage() + " ]");
         }
 
