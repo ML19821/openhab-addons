@@ -49,6 +49,7 @@ public class FreeAtHomeDatapointGroup {
     private DatapointGroupDirection datapointGroupDirection;
     private int pairingId;
     private boolean eventOutput;
+    private boolean sceneStart;
     private boolean virtualDevice;
 
     private String functionString = "";
@@ -93,6 +94,7 @@ public class FreeAtHomeDatapointGroup {
                 }
                 case INPUTOUTPUT:
                 case INPUT_AS_OUTPUT:
+                case OUTPUT_AS_INPUT:
                 case UNKNOWN:
                     break;
             }
@@ -119,6 +121,10 @@ public class FreeAtHomeDatapointGroup {
         eventOutput = addDatapointToGroup(DatapointDirection.OUTPUT, pairingId, channelId, channel);
     }
 
+    void addSceneStartToGroup(int pairingId, String channelId, JsonObject channel) {
+        sceneStart = addDatapointToGroup(DatapointDirection.OUTPUT_AS_INPUT, pairingId, channelId, channel);
+    }
+
     boolean addMaskedOutputToGroup(int neededPairingId, int mask, String channelId, JsonObject jsonObjectOfChannel) {
         boolean found = addDatapointToGroup(DatapointDirection.OUTPUT, neededPairingId, channelId, jsonObjectOfChannel);
         if (found) {
@@ -134,6 +140,11 @@ public class FreeAtHomeDatapointGroup {
         if (maskedOutputConverter != null) {
             outputDatapoint = null;
             maskedOutputConverter = null;
+        }
+
+        // a virtual scene gets no state, because the feedback for a reported start would start it again
+        if (sceneStart) {
+            inputDatapoint = null;
         }
 
         // The input and output datapoints are meant from the device point of view. Because the virtual devices are
@@ -181,6 +192,10 @@ public class FreeAtHomeDatapointGroup {
 
     public DatapointGroupDirection getDirection() {
         return datapointGroupDirection;
+    }
+
+    public boolean isSceneStart() {
+        return sceneStart;
     }
 
     public boolean isDecimal() throws FreeAtHomeGeneralException {
