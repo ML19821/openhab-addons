@@ -92,6 +92,24 @@
 				</tags>
 			</update-channel>
 		</instruction-set>
+		<instruction-set targetVersion="3">
+			<update-channel id="relativeHumidity">
+				<type>amazonechocontrol:relativeHumidity</type>
+				<label>Humidity</label>
+				<tags>
+					<point>Measurement</point>
+					<property>Humidity</property>
+				</tags>
+			</update-channel>
+			<update-channel id="humidity">
+				<type>amazonechocontrol:relativeHumidity</type>
+				<label>Humidity</label>
+				<tags>
+					<point>Measurement</point>
+					<property>Humidity</property>
+				</tags>
+			</update-channel>
+		</instruction-set>
 	</thing-type>
 
 	<thing-type uid="amazonechocontrol:smartHomeDeviceGroup">
