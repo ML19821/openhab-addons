@@ -88,10 +88,7 @@ public class HandlerPercentageController extends AbstractInterfaceHandler {
                 if (command.equals(IncreaseDecreaseType.INCREASE)) {
                     Integer lastPercentage = this.lastPercentage;
                     if (lastPercentage != null) {
-                        int newValue = lastPercentage++;
-                        if (newValue > 100) {
-                            newValue = 100;
-                        }
+                        int newValue = Math.min(lastPercentage + 1, 100);
                         this.lastPercentage = newValue;
                         connection.smartHomeCommand(entityId, "setPercentage",
                                 Map.of(PERCENTAGE.propertyName, newValue));
@@ -100,10 +97,7 @@ public class HandlerPercentageController extends AbstractInterfaceHandler {
                 } else if (command.equals(IncreaseDecreaseType.DECREASE)) {
                     Integer lastPercentage = this.lastPercentage;
                     if (lastPercentage != null) {
-                        int newValue = lastPercentage--;
-                        if (newValue < 0) {
-                            newValue = 0;
-                        }
+                        int newValue = Math.max(lastPercentage - 1, 0);
                         this.lastPercentage = newValue;
                         connection.smartHomeCommand(entityId, "setPercentage",
                                 Map.of(PERCENTAGE.propertyName, newValue));

@@ -77,7 +77,7 @@ public class HandlerEndpointHealth extends AbstractInterfaceHandler {
                     JsonObject healthObject = batteryHealthObject.getAsJsonObject("health");
                     if (healthObject != null) {
                         String status = healthObject.get("state").getAsString();
-                        lowBattery = OnOffType.from("OK".equals(status));
+                        lowBattery = OnOffType.from(!"OK".equals(status));
                     }
                     // try if we know the percentage
                     JsonElement levelPercentage = batteryHealthObject.get("levelPercentage");
