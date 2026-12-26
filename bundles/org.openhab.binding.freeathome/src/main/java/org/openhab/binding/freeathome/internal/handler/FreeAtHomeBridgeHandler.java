@@ -313,19 +313,18 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
 
             if (JsonParser.parseString(response.getContentAsString()) instanceof JsonObject answer
                     && answer.get(sysApUID) instanceof JsonObject sysAp
-                    && sysAp.get("devices") instanceof JsonObject devices) {
+                    && sysAp.get("devices") instanceof JsonObject devices && devices.get(id) instanceof JsonObject) {
                 return new FreeAtHomeDeviceDescription(devices, id);
             }
 
-            throw new FreeAtHomeHttpCommunicationException(0, "Incomplete description of device " + id);
+            throw new FreeAtHomeHttpCommunicationException(0, "No description of device " + id);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
 
             throw new FreeAtHomeHttpCommunicationException(0,
                     "Http communication interrupted [ " + e.getMessage() + " ]");
         } catch (ExecutionException | TimeoutException | JsonParseException e) {
-            throw new FreeAtHomeHttpCommunicationException(0,
-                    "No description of device " + id + ": " + e.getMessage());
+            throw new FreeAtHomeHttpCommunicationException(0, "No description of device " + id + ": " + e.getMessage());
         }
     }
 
@@ -380,7 +379,6 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
             return value;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
 
             throw new FreeAtHomeHttpCommunicationException(0,
                     "Http communication interrupted [ " + e.getMessage() + " ]");
@@ -424,7 +422,6 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
 
             throw new FreeAtHomeHttpCommunicationException(0,
                     "Http communication interrupted [ " + e.getMessage() + " ]");
@@ -520,7 +517,10 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
     }
 
     private void announceAddedDevicesOnWebsocketFeedback(String receivedText) {
-        if (JsonParser.parseString(receivedText) instanceof JsonObject message
+        JsonReader reader = new JsonReader(new StringReader(receivedText));
+        reader.setStrictness(Strictness.LENIENT);
+
+        if (JsonParser.parseReader(reader) instanceof JsonObject message
                 && message.get(sysApUID) instanceof JsonObject sysAp
                 && sysAp.get("devicesAdded") instanceof JsonArray addedDevices) {
             for (JsonElement deviceId : addedDevices) {

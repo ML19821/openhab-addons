@@ -14,14 +14,16 @@ package org.openhab.binding.freeathome.internal.handler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.endsWith;
-import static org.mockito.Mockito.mock;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -31,10 +33,16 @@ import org.eclipse.jetty.client.Request;
 import org.eclipse.jetty.http.HttpStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 import org.openhab.binding.freeathome.internal.util.FreeAtHomeHttpCommunicationException;
 import org.openhab.core.thing.Bridge;
+import org.openhab.core.thing.binding.ThingHandlerCallback;
 
 /**
  * Tests what the bridge handler makes of the answers and messages about a single device. Every answer without a
@@ -43,18 +51,29 @@ import org.openhab.core.thing.Bridge;
  * @author Martin Littkovsky - Initial contribution
  */
 @NonNullByDefault
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 public class FreeAtHomeBridgeHandlerDeviceTest {
 
     private static final String DEVICE_ID = "ABB700000001";
 
-    private final HttpClient httpClient = mock(HttpClient.class);
-    private final Request request = mock(Request.class);
-    private final FreeAtHomeBridgeHandler bridgeHandler = new FreeAtHomeBridgeHandler(mock(Bridge.class), httpClient);
+    private @Mock @NonNullByDefault({}) Bridge bridge;
+    private @Mock @NonNullByDefault({}) HttpClient httpClient;
+    private @Mock @NonNullByDefault({}) Request request;
+    private @Mock @NonNullByDefault({}) ContentResponse response;
+    private @Mock @NonNullByDefault({}) ThingHandlerCallback callback;
+    private @Mock @NonNullByDefault({}) FreeAtHomeDeviceHandler deviceHandler;
+    private @Mock @NonNullByDefault({}) FreeAtHomeDeviceHandler otherHandler;
+    private @NonNullByDefault({}) FreeAtHomeBridgeHandler bridgeHandler;
 
     @BeforeEach
+    @SuppressWarnings("null")
     public void setUp() {
-        when(httpClient.newRequest(endsWith("/" + DEVICE_ID))).thenReturn(request);
+        when(httpClient.newRequest(contains("/" + DEVICE_ID))).thenReturn(request);
         when(request.timeout(anyLong(), any())).thenReturn(request);
+
+        bridgeHandler = new FreeAtHomeBridgeHandler(bridge, httpClient);
+        bridgeHandler.setCallback(callback);
     }
 
     @Test
@@ -64,12 +83,14 @@ public class FreeAtHomeBridgeHandlerDeviceTest {
                 """.formatted(DEVICE_ID));
 
         assertEquals("Lamp", bridgeHandler.getFreeatHomeDeviceDescription(DEVICE_ID).getDeviceLabel());
+        verify(request).timeout(15, TimeUnit.SECONDS);
     }
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', quoteCharacter = '`', value = { "404 | Not Found", "503 | <html></html>",
             "503 | { \"00000000-0000-0000-0000-000000000000\": { \"devices\": {} } }", "200 | ``", "200 | {}",
-            "200 | { \"00000000-0000-0000-0000-000000000000\": {} }", "200 | { \"00000000-0000" })
+            "200 | { \"00000000-0000-0000-0000-000000000000\": {} }",
+            "200 | { \"00000000-0000-0000-0000-000000000000\": { \"devices\": {} } }", "200 | { \"00000000-0000" })
     public void answerWithoutDescriptionIsACommunicationError(int status, String content) throws Exception {
         answer(status, content);
 
@@ -86,9 +107,19 @@ public class FreeAtHomeBridgeHandlerDeviceTest {
     }
 
     @Test
+    @SuppressWarnings("null")
+    public void interruptedValueRequestLeavesTheGatewayOnline() throws Exception {
+        when(request.send()).thenThrow(new InterruptedException());
+
+        assertThrows(FreeAtHomeHttpCommunicationException.class,
+                () -> bridgeHandler.getDatapoint(DEVICE_ID, "ch0000", "odp0000"));
+
+        assertTrue(Thread.interrupted(), "The interrupt must stay visible to the caller");
+        verify(callback, never()).statusUpdated(any(), any());
+    }
+
+    @Test
     public void addedDeviceIsAnnouncedToItsHandlerOnly() {
-        FreeAtHomeDeviceHandler deviceHandler = mock(FreeAtHomeDeviceHandler.class);
-        FreeAtHomeDeviceHandler otherHandler = mock(FreeAtHomeDeviceHandler.class);
         bridgeHandler.registerDeviceStateListener(DEVICE_ID, deviceHandler);
         bridgeHandler.registerDeviceStateListener("ABB700000002", otherHandler);
 
@@ -102,7 +133,6 @@ public class FreeAtHomeBridgeHandlerDeviceTest {
     }
 
     private void answer(int status, String content) throws Exception {
-        ContentResponse response = mock(ContentResponse.class);
         when(response.getStatus()).thenReturn(status);
         when(response.getContentAsString()).thenReturn(content);
         when(request.send()).thenReturn(response);
