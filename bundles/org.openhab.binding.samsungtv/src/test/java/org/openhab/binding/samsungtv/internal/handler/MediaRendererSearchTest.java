@@ -17,6 +17,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import java.net.URI;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Map;
@@ -55,20 +56,24 @@ public class MediaRendererSearchTest {
     private final Queue<Runnable> queuedSearches = new ArrayDeque<>();
     private boolean missing = true;
     private int searches = 0;
+    private Instant now = Instant.parse("2026-12-26T12:00:00Z");
     private final MediaRendererSearch mediaRendererSearch = new MediaRendererSearch(queuedSearches::add, () -> missing,
-            () -> searches++);
+            () -> searches++, () -> now);
 
+    @SuppressWarnings("null")
     private final UpnpService upnpService = mock(UpnpService.class, RETURNS_DEEP_STUBS);
+    @SuppressWarnings("null")
     private final Thing thing = mock(Thing.class);
     private @NonNullByDefault({}) SamsungTvHandler handler;
 
     @BeforeEach
+    @SuppressWarnings("null")
     public void setUp() {
         when(thing.getUID()).thenReturn(new ThingUID("samsungtv:tv:test"));
         when(thing.getStatus()).thenReturn(ThingStatus.ONLINE);
         when(thing.getStatusInfo()).thenReturn(new ThingStatusInfo(ThingStatus.ONLINE, ThingStatusDetail.NONE, null));
         when(thing.getConfiguration())
-                .thenReturn(new Configuration(Map.of("hostName", TV, "protocol", "None", "refreshInterval", 1000)));
+                .thenReturn(new Configuration(Map.of("hostName", TV, "protocol", "Legacy", "refreshInterval", 1000)));
         handler = new SamsungTvHandler(thing, mock(UpnpIOService.class), upnpService, mock(WebSocketFactory.class),
                 mock(HttpClient.class));
         handler.setCallback(mock(ThingHandlerCallback.class));
@@ -86,7 +91,8 @@ public class MediaRendererSearchTest {
         }
     }
 
-    private void register(String host, String type) throws Exception {
+    @SuppressWarnings("null")
+    private RemoteDevice register(String host, String type) throws Exception {
         RemoteDevice device = mock(RemoteDevice.class, RETURNS_DEEP_STUBS);
         when(device.getIdentity().getDescriptorURL()).thenReturn(URI.create("http://" + host + ":9197/").toURL());
         when(device.getIdentity().getUdn().getIdentifierString()).thenReturn(type);
@@ -95,7 +101,17 @@ public class MediaRendererSearchTest {
         Registry registry = upnpService.getRegistry();
         doReturn(List.of(device)).when(registry).getDevices();
         doReturn(List.of(device)).when(registry).getRemoteDevices();
-        handler.remoteDeviceAdded(registry, device);
+        return device;
+    }
+
+    private void add(String host, String type) throws Exception {
+        handler.remoteDeviceAdded(upnpService.getRegistry(), register(host, type));
+    }
+
+    private void verifySearch() {
+        verify(upnpService.getControlPoint(), timeout(10000))
+                .search(argThat(header -> header instanceof UDADeviceTypeHeader
+                        && "urn:schemas-upnp-org:device:MediaRenderer:1".equals(header.getString())), eq(1));
     }
 
     @Test
@@ -131,11 +147,39 @@ public class MediaRendererSearchTest {
     }
 
     @Test
+    public void knownDeviceAnnouncedSoonAfterASearchDoesNotSearchAgain() {
+        mediaRendererSearch.knownDeviceAnnounced();
+        runQueuedSearches();
+        assertEquals(1, searches);
+
+        now = now.plus(MediaRendererSearch.REPEAT_INTERVAL).minusMillis(1);
+        mediaRendererSearch.knownDeviceAnnounced();
+        runQueuedSearches();
+        assertEquals(1, searches);
+
+        now = now.plusMillis(1);
+        mediaRendererSearch.knownDeviceAnnounced();
+        runQueuedSearches();
+        assertEquals(2, searches);
+    }
+
+    @Test
+    public void knownDeviceOfTheTvSearchesForTheMediaRenderer() throws Exception {
+        handler.remoteDeviceUpdated(upnpService.getRegistry(), register(TV, "dialreceiver"));
+        verifySearch();
+    }
+
+    @Test
     public void otherDeviceOfTheTvSearchesForTheMediaRenderer() throws Exception {
+        add(TV, "dialreceiver");
+        verifySearch();
+    }
+
+    @Test
+    public void startWithOnlyAnotherDeviceOfTheTvSearchesForTheMediaRenderer() throws Exception {
         register(TV, "dialreceiver");
-        verify(upnpService.getControlPoint(), timeout(10000))
-                .search(argThat(header -> header instanceof UDADeviceTypeHeader
-                        && "urn:schemas-upnp-org:device:MediaRenderer:1".equals(header.getString())), eq(1));
+        handler.initialize();
+        verifySearch();
     }
 
     @Test
@@ -146,13 +190,13 @@ public class MediaRendererSearchTest {
 
     @Test
     public void mediaRendererIsNotMissingWhileOnlyAnotherHostIsRegistered() throws Exception {
-        register(OTHER_HOST, "dialreceiver");
+        add(OTHER_HOST, "dialreceiver");
         assertFalse(handler.isMediaRendererMissing());
     }
 
     @Test
     public void mediaRendererIsNotMissingAfterDispose() throws Exception {
-        register(TV, "dialreceiver");
+        add(TV, "dialreceiver");
         assertTrue(handler.isMediaRendererMissing());
         handler.dispose();
         assertFalse(handler.isMediaRendererMissing());
