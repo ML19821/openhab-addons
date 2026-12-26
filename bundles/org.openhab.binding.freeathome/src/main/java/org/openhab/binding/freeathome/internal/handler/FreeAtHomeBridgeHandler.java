@@ -239,7 +239,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
                         "Invalid request object in getDeviceDeviceList with the URL [ " + url + " ]");
             }
 
-            ContentResponse response = req.send();
+            ContentResponse response = req.timeout(BRIDGE_HTTP_TIMEOUT, TimeUnit.SECONDS).send();
 
             // Get component List
             String componentListString = response.getContentAsString();
@@ -343,7 +343,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
                         "Invalid request object in getDatapoint with the URL [ " + url + " ]");
             }
 
-            ContentResponse response = req.send();
+            ContentResponse response = req.timeout(BRIDGE_HTTP_TIMEOUT, TimeUnit.SECONDS).send();
 
             if (response.getStatus() != HttpStatus.OK_200) {
                 logger.warn("HTTP request failed in getDatapoint with status [{}] and reason [{}]",
@@ -381,13 +381,9 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
             throw new FreeAtHomeHttpCommunicationException(0,
                     "Http communication interrupted [ " + e.getMessage() + " ]");
         } catch (ExecutionException | TimeoutException e) {
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
-
             throw new FreeAtHomeHttpCommunicationException(0,
                     "Http communication timout or execution interrupted [ " + e.getMessage() + " ]");
         } catch (JsonParseException e) {
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
-
             throw new FreeAtHomeHttpCommunicationException(0,
                     "Invalid JSON file is received by getDatapoint with the URL [ " + e.getMessage() + " ]");
         }
@@ -413,7 +409,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
 
             logger.debug("Set datapoint by url: {} value: {}", url, valueString);
 
-            ContentResponse response = req.send();
+            ContentResponse response = req.timeout(BRIDGE_HTTP_TIMEOUT, TimeUnit.SECONDS).send();
 
             if (response.getStatus() != HttpStatus.OK_200) {
                 throw new FreeAtHomeHttpCommunicationException(response.getStatus(), response.getReason());
@@ -424,8 +420,6 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
             throw new FreeAtHomeHttpCommunicationException(0,
                     "Http communication interrupted [ " + e.getMessage() + " ]");
         } catch (ExecutionException | TimeoutException e) {
-            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
-
             throw new FreeAtHomeHttpCommunicationException(0,
                     "Http communication interrupted [ " + e.getMessage() + " ]");
         }

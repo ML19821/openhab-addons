@@ -138,6 +138,19 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
         }
     }
 
+    private void initializeAgainIfUnanswered(FreeAtHomeHttpCommunicationException failure) {
+        if (failure.hasHttpStatus()) {
+            return;
+        }
+        synchronized (initializeLock) {
+            Future<?> outdatedJob = initializeJob;
+            if (outdatedJob != null) {
+                outdatedJob.cancel(false);
+            }
+            scheduleInitializationRetry(++initializationGeneration);
+        }
+    }
+
     long currentInitializationGeneration() {
         synchronized (initializeLock) {
             return initializationGeneration;
@@ -292,6 +305,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
                     device.getDeviceId(), channelUID.getAsString(), e.getMessage());
 
             updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
+            initializeAgainIfUnanswered(e);
         } catch (FreeAtHomeGeneralException e) {
             logger.debug("General error in the binding - during REFRESH command {} - at channel {} - Error string {}",
                     device.getDeviceId(), channelUID.getAsString(), e.getMessage());
@@ -344,6 +358,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
                     device.getDeviceId(), channelUID.getAsString(), command.toFullString(), e.getMessage());
 
             updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
+            initializeAgainIfUnanswered(e);
         } catch (FreeAtHomeGeneralException e) {
             logger.debug("General error in the binding - during SET command {} - at channel {} - Error string {}",
                     device.getDeviceId(), channelUID.getAsString(), e.getMessage());
@@ -544,6 +559,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
                     device.getDeviceId(), channelUID.getAsString(), valueString, e.getMessage());
 
             updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.not-able-open-httpconnection");
+            initializeAgainIfUnanswered(e);
         }
     }
 
