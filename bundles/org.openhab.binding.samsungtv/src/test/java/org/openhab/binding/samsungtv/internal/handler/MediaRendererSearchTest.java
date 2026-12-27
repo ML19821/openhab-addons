@@ -19,6 +19,7 @@ import static org.mockito.Mockito.*;
 import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -53,6 +54,7 @@ public class MediaRendererSearchTest {
     private static final String TV = "192.0.2.1";
     private static final String OTHER_HOST = "192.0.2.2";
 
+    private final List<RemoteDevice> registered = new ArrayList<>();
     private final Queue<Runnable> queuedSearches = new ArrayDeque<>();
     private boolean missing = true;
     private int searches = 0;
@@ -98,9 +100,10 @@ public class MediaRendererSearchTest {
         when(device.getIdentity().getUdn().getIdentifierString()).thenReturn(type);
         when(device.getDetails().getModelDetails().getModelName()).thenReturn("QE65Q80TATXXH");
         when(device.getType().getType()).thenReturn(type);
+        registered.add(device);
         Registry registry = upnpService.getRegistry();
-        doReturn(List.of(device)).when(registry).getDevices();
-        doReturn(List.of(device)).when(registry).getRemoteDevices();
+        doReturn(registered).when(registry).getDevices();
+        doReturn(registered).when(registry).getRemoteDevices();
         return device;
     }
 
@@ -128,6 +131,17 @@ public class MediaRendererSearchTest {
         missing = false;
         runQueuedSearches();
         assertEquals(0, searches);
+    }
+
+    @Test
+    public void mediaRendererLostAfterItWasFoundIsSearchedFor() {
+        mediaRendererSearch.devicesChecked();
+        missing = false;
+        runQueuedSearches();
+        missing = true;
+        mediaRendererSearch.knownDeviceAnnounced();
+        runQueuedSearches();
+        assertEquals(1, searches);
     }
 
     @Test
@@ -164,6 +178,29 @@ public class MediaRendererSearchTest {
     }
 
     @Test
+    public void knownDeviceAnnouncedAfterTheSearchForAFoundDeviceDoesNotSearchAgain() {
+        mediaRendererSearch.devicesChecked();
+        runQueuedSearches();
+        mediaRendererSearch.knownDeviceAnnounced();
+        assertTrue(queuedSearches.isEmpty());
+    }
+
+    @Test
+    public void knownDeviceAnnouncedWhileASearchStartsDoesNotSearchAgain() {
+        Queue<Runnable> announcements = new ArrayDeque<>();
+        MediaRendererSearch search = new MediaRendererSearch(queuedSearches::add, () -> {
+            if (!announcements.isEmpty()) {
+                announcements.remove().run();
+            }
+            return true;
+        }, () -> searches++, () -> now);
+        search.knownDeviceAnnounced();
+        announcements.add(search::knownDeviceAnnounced);
+        runQueuedSearches();
+        assertEquals(1, searches);
+    }
+
+    @Test
     public void knownDeviceOfTheTvSearchesForTheMediaRenderer() throws Exception {
         handler.remoteDeviceUpdated(upnpService.getRegistry(), register(TV, "dialreceiver"));
         verifySearch();
@@ -183,7 +220,10 @@ public class MediaRendererSearchTest {
     }
 
     @Test
-    public void registeredMediaRendererIsNotMissing() throws Exception {
+    public void onlyTheMediaRendererOfTheTvCounts() throws Exception {
+        register(TV, "dialreceiver");
+        register(OTHER_HOST, "MediaRenderer");
+        assertTrue(handler.isMediaRendererMissing());
         register(TV, "MediaRenderer");
         assertFalse(handler.isMediaRendererMissing());
     }

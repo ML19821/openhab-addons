@@ -15,7 +15,6 @@ package org.openhab.binding.samsungtv.internal.handler;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.InstantSource;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -31,14 +30,14 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 class MediaRendererSearch {
 
     // jUPnP stops reading a description after five failures that are less than ten minutes apart
-    static final Duration REPEAT_INTERVAL = Duration.ofMinutes(10);
+    static final Duration REPEAT_INTERVAL = Duration.ofMinutes(15);
 
-    private final AtomicBoolean queued = new AtomicBoolean();
     private final Consumer<Runnable> afterAnnouncements;
     private final BooleanSupplier missing;
     private final Runnable search;
     private final InstantSource clock;
-    private volatile Instant lastSearch = Instant.EPOCH;
+    private boolean queued = false;
+    private Instant lastSearch = Instant.EPOCH;
 
     MediaRendererSearch(Consumer<Runnable> afterAnnouncements, BooleanSupplier missing, Runnable search,
             InstantSource clock) {
@@ -49,21 +48,36 @@ class MediaRendererSearch {
     }
 
     void devicesChecked() {
-        if (missing.getAsBoolean() && queued.compareAndSet(false, true)) {
+        queueSearch(false);
+    }
+
+    void knownDeviceAnnounced() {
+        queueSearch(true);
+    }
+
+    private void queueSearch(boolean onlyAfterInterval) {
+        if (missing.getAsBoolean() && reserveSearch(onlyAfterInterval)) {
             afterAnnouncements.accept(this::searchIfStillMissing);
         }
     }
 
-    void knownDeviceAnnounced() {
-        if (!clock.instant().isBefore(lastSearch.plus(REPEAT_INTERVAL))) {
-            devicesChecked();
+    private synchronized boolean reserveSearch(boolean onlyAfterInterval) {
+        if (queued || (onlyAfterInterval && clock.instant().isBefore(lastSearch.plus(REPEAT_INTERVAL)))) {
+            return false;
         }
+        queued = true;
+        return true;
     }
 
     private void searchIfStillMissing() {
-        queued.set(false);
-        if (missing.getAsBoolean()) {
-            lastSearch = clock.instant();
+        boolean stillMissing = missing.getAsBoolean();
+        synchronized (this) {
+            queued = false;
+            if (stillMissing) {
+                lastSearch = clock.instant();
+            }
+        }
+        if (stillMissing) {
             search.run();
         }
     }
