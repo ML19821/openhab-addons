@@ -99,6 +99,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
 
     private volatile boolean disposed = false;
     private boolean deviceRead = false;
+    private boolean unresponsive = false;
     private long initializationGeneration = 0;
     private @Nullable Future<?> initializeJob;
     private final Object initializeLock = new Object();
@@ -224,8 +225,9 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
                 updateChannels();
                 addSceneChannels();
                 bridgeHandler.registerDeviceStateListener(description.getDeviceId(), this);
+                unresponsive = description.isUnresponsive();
                 deviceRead = true;
-                updateStatus(ThingStatus.ONLINE);
+                updateReachableStatus();
             }
             refreshLinkedChannels(generation);
 
@@ -393,7 +395,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
         }
 
         if (freeAtHomeBridge != null) {
-            updateStatus(ThingStatus.ONLINE);
+            updateReachableStatus();
         } else {
             updateStatus(ThingStatusDetail.OFFLINE.CONFIGURATION_ERROR, "@text/conf-error.invalid-bridge");
             return;
@@ -435,6 +437,31 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             }
             outdateInitialization();
             updateStatus(ThingStatusDetail.OFFLINE.GONE);
+        }
+    }
+
+    @Override
+    public void onDeviceUnresponsiveChanged(boolean unresponsive) {
+        synchronized (initializeLock) {
+            if (disposed) {
+                return;
+            }
+            if (!deviceRead && initializeJob != null) {
+                initialize();
+            } else if (deviceRead && this.unresponsive != unresponsive) {
+                this.unresponsive = unresponsive;
+                updateReachableStatus();
+            }
+        }
+    }
+
+    private void updateReachableStatus() {
+        synchronized (initializeLock) {
+            if (deviceRead && unresponsive) {
+                updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.device-unresponsive");
+            } else {
+                updateStatus(ThingStatus.ONLINE);
+            }
         }
     }
 
@@ -554,7 +581,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             freeAtHomeBridge.setDatapoint(device.getDeviceId(), inputDatapoint.channelId,
                     inputDatapoint.getDatapointId(), valueString);
 
-            updateStatus(ThingStatus.ONLINE);
+            updateReachableStatus();
 
             logger.debug("Handle feedback for virtual device {} - at channel {} - value {}", device.getDeviceId(),
                     channelUID.getAsString(), valueString);
