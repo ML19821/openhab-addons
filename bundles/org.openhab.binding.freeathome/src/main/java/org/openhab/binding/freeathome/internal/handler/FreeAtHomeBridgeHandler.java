@@ -485,6 +485,24 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
         }
     }
 
+    private void updateUnresponsiveDevicesOnWebsocketFeedback(String receivedText) {
+        JsonReader reader = new JsonReader(new StringReader(receivedText));
+        reader.setStrictness(Strictness.LENIENT);
+
+        if (JsonParser.parseReader(reader) instanceof JsonObject message
+                && message.get(sysApUID) instanceof JsonObject sysAp
+                && sysAp.get("devices") instanceof JsonObject devices) {
+            for (Map.Entry<String, JsonElement> entry : devices.entrySet()) {
+                FreeAtHomeDeviceHandler deviceHandler = mapEventListeners.get(entry.getKey());
+
+                if (deviceHandler != null && entry.getValue() instanceof JsonObject device
+                        && device.get("unresponsive") instanceof JsonPrimitive flag) {
+                    deviceHandler.onDeviceUnresponsiveChanged(flag.getAsBoolean());
+                }
+            }
+        }
+    }
+
     public void markDeviceRemovedOnWebsocketFeedback(String receivedText) {
         JsonReader reader = new JsonReader(new StringReader(receivedText));
         reader.setStrictness(Strictness.LENIENT);
@@ -1162,6 +1180,8 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
     void onWebSocketText(@Nullable String message) {
         if (message != null) {
             logger.debug("Received websocket text: {} ", message);
+
+            updateUnresponsiveDevicesOnWebsocketFeedback(message);
 
             setDatapointOnWebsocketFeedback(message);
 
