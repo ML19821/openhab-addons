@@ -59,6 +59,7 @@ import org.openhab.binding.freeathome.internal.FreeAtHomeDiscoveryService;
 import org.openhab.binding.freeathome.internal.configuration.FreeAtHomeBridgeHandlerConfiguration;
 import org.openhab.binding.freeathome.internal.datamodel.FreeAtHomeDeviceDescription;
 import org.openhab.binding.freeathome.internal.util.FreeAtHomeHttpCommunicationException;
+import org.openhab.binding.freeathome.internal.util.SerialExecutor;
 import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.ChannelUID;
 import org.openhab.core.thing.ThingStatus;
@@ -91,6 +92,7 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
     private final Logger logger = LoggerFactory.getLogger(FreeAtHomeBridgeHandler.class);
 
     private final Map<String, FreeAtHomeDeviceHandler> mapEventListeners = new ConcurrentHashMap<>();
+    private final SerialExecutor deviceInitializations = new SerialExecutor(scheduler);
 
     // Clients for the network communication
     private final HttpClient httpClient;
@@ -324,6 +326,13 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
         } catch (ExecutionException | TimeoutException | JsonParseException e) {
             throw new FreeAtHomeHttpCommunicationException(0, "No description of device " + id + ": " + e.getMessage());
         }
+    }
+
+    /**
+     * There is only one connection to the SysAP, so initializing devices in parallel would only block threads.
+     */
+    void executeDeviceInitialization(Runnable initialization) {
+        deviceInitializations.execute(initialization);
     }
 
     /**

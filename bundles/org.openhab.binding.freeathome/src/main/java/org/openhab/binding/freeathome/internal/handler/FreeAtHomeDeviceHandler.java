@@ -24,6 +24,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -119,7 +120,24 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             updateStatus(ThingStatus.UNKNOWN);
 
             cancelInitializeJob();
-            initializeJob = scheduler.submit(() -> initializeDevice(generation));
+            startInitialization(generation);
+        }
+    }
+
+    private void startInitialization(long generation) {
+        synchronized (initializeLock) {
+            if (!isCurrentRun(generation)) {
+                return;
+            }
+            FutureTask<?> job = new FutureTask<>(() -> initializeDevice(generation), null);
+            initializeJob = job;
+
+            Bridge bridge = getBridge();
+            if (bridge != null && bridge.getHandler() instanceof FreeAtHomeBridgeHandler bridgeHandler) {
+                bridgeHandler.executeDeviceInitialization(job);
+            } else {
+                scheduler.execute(job);
+            }
         }
     }
 
@@ -149,7 +167,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
     private void scheduleInitializationRetry(long generation) {
         synchronized (initializeLock) {
             if (isCurrentRun(generation)) {
-                initializeJob = scheduler.schedule(() -> initializeDevice(generation),
+                initializeJob = scheduler.schedule(() -> startInitialization(generation),
                         INITIALIZATION_RETRY_DELAY_SECONDS, TimeUnit.SECONDS);
             }
         }

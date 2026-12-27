@@ -13,6 +13,8 @@
 package org.openhab.binding.freeathome.internal;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -41,6 +43,7 @@ import org.openhab.core.config.discovery.DiscoveryListener;
 import org.openhab.core.config.discovery.DiscoveryResult;
 import org.openhab.core.config.discovery.DiscoveryResultBuilder;
 import org.openhab.core.config.discovery.DiscoveryService;
+import org.openhab.core.config.discovery.ScanListener;
 import org.openhab.core.thing.ThingTypeUID;
 import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.builder.BridgeBuilder;
@@ -95,9 +98,12 @@ public class FreeAtHomeDiscoveryServiceTest {
         gateway.beforeFirstDevice = () -> {
             throw new FreeAtHomeHttpCommunicationException(0, "no answer");
         };
+        ScanListener scanListener = mock(ScanListener.class);
 
-        scan();
+        discovery.startScan(scanListener);
+        scheduler.runNextTask();
 
+        verify(scanListener).onFinished();
         assertEquals(Set.of(LAMP, BLIND, DELETED, LAMP_OF_OTHER_GATEWAY), inbox.things());
     }
 

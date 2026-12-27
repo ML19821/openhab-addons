@@ -128,7 +128,7 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
         doAnswer(invocation -> {
             submittedJobs.add(invocation.getArgument(0));
             return null;
-        }).when(scheduler).submit(any(Runnable.class));
+        }).when(bridgeHandler).executeDeviceInitialization(any());
         doAnswer(invocation -> {
             retries.add(invocation.getArgument(0));
             return scheduledRetry;
@@ -190,8 +190,10 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
         runSubmittedJob();
         verifyStatus(1, ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR);
         runRetry(1);
+        runSubmittedJob();
         verifyStatus(2, ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR);
         runRetry(2);
+        runSubmittedJob();
 
         verifyStatus(1, ThingStatus.ONLINE, ThingStatusDetail.NONE);
         verifyStatus(1, ThingStatus.UNKNOWN, ThingStatusDetail.NONE);
@@ -212,6 +214,7 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
         verify(scheduledRetry).cancel(anyBoolean());
         runRetry(1);
 
+        assertEquals(0, submittedJobs.size(), "An outdated retry must not start a run");
         verifyStatus(0, ThingStatus.ONLINE, ThingStatusDetail.NONE);
         verify(bridgeHandler, never()).registerDeviceStateListener(any(), any());
     }
@@ -219,6 +222,16 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
     static List<Consumer<FreeAtHomeDeviceHandler>> eventsThatOutdateARetry() {
         return List.of(FreeAtHomeDeviceHandler::dispose, FreeAtHomeDeviceHandler::onDeviceRemoved, handler -> handler
                 .bridgeStatusChanged(new ThingStatusInfo(ThingStatus.OFFLINE, ThingStatusDetail.NONE, null)));
+    }
+
+    @Test
+    public void initializationThatWaitsForItsTurnEndsWithDispose() throws FreeAtHomeHttpCommunicationException {
+        handler.initialize();
+
+        handler.dispose();
+        runSubmittedJob();
+
+        verify(bridgeHandler, never()).getFreeatHomeDeviceDescription(any());
     }
 
     @Test
@@ -237,6 +250,8 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
 
     @Test
     public void removedDeviceComesBackWhenItIsAdded() {
+        handler.initialize();
+        runSubmittedJob();
         handler.onDeviceRemoved();
         verifyStatus(1, ThingStatus.OFFLINE, ThingStatusDetail.GONE);
         when(thing.getStatus()).thenReturn(ThingStatus.OFFLINE);
@@ -244,7 +259,7 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
         handler.onDeviceAdded();
         runSubmittedJob();
 
-        verifyStatus(1, ThingStatus.ONLINE, ThingStatusDetail.NONE);
+        verifyStatus(2, ThingStatus.ONLINE, ThingStatusDetail.NONE);
     }
 
     @Test
