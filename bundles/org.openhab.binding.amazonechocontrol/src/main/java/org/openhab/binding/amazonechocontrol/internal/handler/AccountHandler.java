@@ -392,7 +392,7 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
                             pushConnection.close();
                         }
                     } else {
-                        updateStatus(ThingStatus.ONLINE);
+                        updateOnlineStatus();
                         if (pushConnection.getState() == CLOSED) {
                             pushConnection.open(connection.getRetailDomain(), connection.getAccessToken());
                         } else if (pushConnection.getState() == CONNECTED) {
@@ -407,6 +407,13 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
         } catch (RuntimeException e) { // this handler can be removed later, if we know that nothing else can fail.
             logger.error("check login fails with unexpected error", e);
         }
+    }
+
+    private void updateOnlineStatus() {
+        String pushFailure = pushConnection.getFailure();
+        // commands do not need the push connection, so the account stays ONLINE without it
+        updateStatus(ThingStatus.ONLINE,
+                pushFailure == null ? null : "@text/online.push-connection-failed [\"" + pushFailure + "\"]");
     }
 
     public void resetConnection(boolean newDevice) {
@@ -451,7 +458,7 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
         sessionStorage.put("sessionStorage", serializedStorage);
     }
 
-    private void checkLoginAndData() {
+    void checkLoginAndData() {
         long now = System.currentTimeMillis();
         synchronized (synchronizeConnection) {
             try {
@@ -649,7 +656,7 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
             refreshNotifications();
 
             // update account state
-            updateStatus(ThingStatus.ONLINE);
+            updateOnlineStatus();
 
             logger.debug("refresh data {} finished", getThing().getUID().getAsString());
         } catch (JsonSyntaxException e) {
@@ -1091,8 +1098,8 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
 
     @Override
     public void onPushConnectionStateChange(PushConnection.State state) {
-        if (!disposing && state == CLOSED) {
-            // force check of login
+        if (!disposing && (state == CLOSED || state == CONNECTED)) {
+            // force check of login, it also updates the status
             nextLoginCheck = 0;
         }
     }

@@ -14,6 +14,7 @@ package org.openhab.binding.amazonechocontrol.internal.push;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -175,6 +176,30 @@ public class PushConnectionTest {
     }
 
     @Test
+    public void anUnansweredPingOnANewConnectionIsAnEarlyEnd() {
+        PushConnection connection = openConnection();
+
+        connection.sendPing();
+        ArgumentCaptor<Runnable> pingTimeout = ArgumentCaptor.forClass(Runnable.class);
+        verify(scheduler).schedule(pingTimeout.capture(), anyLong(), eq(TimeUnit.SECONDS));
+        pingTimeout.getValue().run();
+
+        assertClosed(connection);
+        reopen(connection, State.CLOSED);
+    }
+
+    @Test
+    public void aSessionFoundClosedByAnEarlyPingIsNotReplacedRightAway() {
+        PushConnection connection = openConnection();
+        receiveGoAway(connection);
+
+        connection.sendPing();
+
+        assertClosed(connection);
+        reopen(connection, State.CLOSED);
+    }
+
+    @Test
     public void closingEndsThePauseAfterAnEarlyEnd() {
         PushConnection connection = openConnection();
         connection.onStreamEnded(session.hashCode(), REASON);
@@ -254,6 +279,38 @@ public class PushConnectionTest {
         assertThat(connection.getState(), is(State.CLOSED));
         verify(session).close(anyInt(), any(), any());
         verify(session, never()).newStream(any(), any(), any());
+    }
+
+    @Test
+    public void aFailureIsReportedUntilTheNextConnection() {
+        PushConnection connection = openConnection();
+        connection.onStreamEnded(session.hashCode(), REASON);
+        assertThat(connection.getFailure(), is(REASON));
+
+        advanceClock(INTERVAL);
+        reopen(connection, State.CONNECTED);
+
+        assertThat(connection.getFailure(), is(nullValue()));
+    }
+
+    @Test
+    public void aConnectionThatEndsLateIsNoFailure() {
+        PushConnection connection = openConnection();
+        advanceClock(INTERVAL);
+
+        connection.onStreamEnded(session.hashCode(), REASON);
+
+        assertThat(connection.getFailure(), is(nullValue()));
+    }
+
+    @Test
+    public void closingForgetsTheFailure() {
+        PushConnection connection = openConnection();
+        connection.onStreamEnded(session.hashCode(), REASON);
+
+        connection.close();
+
+        assertThat(connection.getFailure(), is(nullValue()));
     }
 
     private PushConnection openConnection() {
