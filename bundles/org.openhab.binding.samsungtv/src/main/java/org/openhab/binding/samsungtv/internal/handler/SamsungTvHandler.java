@@ -149,7 +149,7 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
             this::hasArtMode, this::isTvWithoutArtModeReportedOn, this::poweredOn);
     private final MediaRendererSearch mediaRendererSearch = new MediaRendererSearch(
             search -> scheduler.schedule(search, MEDIA_RENDERER_SEARCH_DELAY_MS, TimeUnit.MILLISECONDS),
-            this::isMediaRendererMissing, this::searchMediaRenderer, System::nanoTime);
+            this::isMediaRendererMissing, this::searchMediaRenderer);
 
     /** Description of the json returned for the information endpoint */
     @NonNullByDefault({})
@@ -602,7 +602,6 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
         }
         if (OnOffType.ON.equals(command) && (ART_MODE.equals(channel) || POWER.equals(channel))) {
             setModeOnWake(ART_MODE.equals(channel));
-            mediaRendererSearch.tvWoken();
         }
         // if power on/artmode on command failed, try IP Control and WOL (WOL also resends the command):
         boolean ipControlWoke = (POWER.equals(channel) || ART_MODE.equals(channel)) && OnOffType.ON.equals(command)
@@ -1052,9 +1051,8 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
     }
 
     boolean isMediaRendererMissing() {
-        List<String> knownTypes = upnpService.getRegistry().getRemoteDevices().stream()
-                .filter(device -> host.equals(Utils.getHost(device))).map(Utils::getType).toList();
-        return !disposed && !knownTypes.isEmpty() && !knownTypes.contains(MediaRendererService.SERVICE_NAME);
+        return !disposed && findServiceInstance(MediaRendererService.SERVICE_NAME).isEmpty() && upnpService
+                .getRegistry().getRemoteDevices().stream().anyMatch(device -> host.equals(Utils.getHost(device)));
     }
 
     private void searchMediaRenderer() {
@@ -1182,7 +1180,6 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
     public void remoteDeviceUpdated(@Nullable Registry registry, @Nullable RemoteDevice device) {
         if (device != null && host.equals(Utils.getHost(device))) {
             powerCheck.announced();
-            mediaRendererSearch.knownDeviceAnnounced();
         }
     }
 
