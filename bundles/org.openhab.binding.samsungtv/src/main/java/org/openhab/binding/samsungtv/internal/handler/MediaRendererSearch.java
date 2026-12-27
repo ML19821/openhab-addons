@@ -44,7 +44,7 @@ class MediaRendererSearch {
         this.missing = missing;
         this.search = search;
         this.nanoTime = nanoTime;
-        lastSearch = nanoTime.getAsLong() - REPEAT_INTERVAL.toNanos();
+        lastSearch = beforeInterval();
     }
 
     void devicesChecked() {
@@ -53,6 +53,14 @@ class MediaRendererSearch {
 
     void knownDeviceAnnounced() {
         queueSearch(true);
+    }
+
+    synchronized void tvWoken() {
+        lastSearch = beforeInterval();
+    }
+
+    private long beforeInterval() {
+        return nanoTime.getAsLong() - REPEAT_INTERVAL.toNanos();
     }
 
     private void queueSearch(boolean onlyAfterInterval) {

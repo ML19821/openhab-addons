@@ -602,6 +602,7 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
         }
         if (OnOffType.ON.equals(command) && (ART_MODE.equals(channel) || POWER.equals(channel))) {
             setModeOnWake(ART_MODE.equals(channel));
+            mediaRendererSearch.tvWoken();
         }
         // if power on/artmode on command failed, try IP Control and WOL (WOL also resends the command):
         boolean ipControlWoke = (POWER.equals(channel) || ART_MODE.equals(channel)) && OnOffType.ON.equals(command)

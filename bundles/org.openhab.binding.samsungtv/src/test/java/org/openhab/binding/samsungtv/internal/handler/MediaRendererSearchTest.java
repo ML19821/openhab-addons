@@ -32,9 +32,11 @@ import org.jupnp.UpnpService;
 import org.jupnp.model.message.header.UDADeviceTypeHeader;
 import org.jupnp.model.meta.RemoteDevice;
 import org.jupnp.registry.Registry;
+import org.openhab.binding.samsungtv.internal.SamsungTvBindingConstants;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.io.net.http.WebSocketFactory;
 import org.openhab.core.io.transport.upnp.UpnpIOService;
+import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.thing.ThingStatusDetail;
@@ -212,6 +214,16 @@ public class MediaRendererSearchTest {
         verifySearch();
         handler.remoteDeviceUpdated(upnpService.getRegistry(), device);
         verify(upnpService.getControlPoint(), after(3000).times(1)).search(any(), anyInt());
+    }
+
+    @Test
+    public void knownDeviceOfTheTvAnnouncedAfterPowerOnSearchesAgain() throws Exception {
+        RemoteDevice device = register(TV, "dialreceiver");
+        handler.remoteDeviceUpdated(upnpService.getRegistry(), device);
+        verifySearch();
+        handler.handleCommand(SamsungTvBindingConstants.POWER, OnOffType.ON);
+        handler.remoteDeviceUpdated(upnpService.getRegistry(), device);
+        verify(upnpService.getControlPoint(), timeout(10000).times(2)).search(any(), anyInt());
     }
 
     @Test
