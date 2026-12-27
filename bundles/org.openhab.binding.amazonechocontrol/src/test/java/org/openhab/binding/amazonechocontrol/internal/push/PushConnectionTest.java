@@ -29,6 +29,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.nio.channels.ClosedChannelException;
 import java.nio.channels.UnresolvedAddressException;
 import java.time.Duration;
 import java.util.List;
@@ -43,6 +44,7 @@ import org.eclipse.jetty.http2.api.Session;
 import org.eclipse.jetty.http2.api.Stream;
 import org.eclipse.jetty.http2.client.HTTP2Client;
 import org.eclipse.jetty.http2.frames.GoAwayFrame;
+import org.eclipse.jetty.util.Callback;
 import org.eclipse.jetty.util.Promise;
 import org.eclipse.jetty.util.ssl.SslContextFactory.Client;
 import org.junit.jupiter.api.Test;
@@ -122,11 +124,23 @@ public class PushConnectionTest {
         receiveGoAway(connection);
         scheduledClose().task.run();
         connection.onStreamEnded(session.hashCode(), REASON);
-        connection.onSessionFailed(session.hashCode());
+        connection.onSessionFailed(session.hashCode(), REASON);
         connection.onSessionClosed(session.hashCode());
 
         assertThat(connection.getState(), is(State.CONNECTED));
         verify(newSession, never()).close(anyInt(), any(), any());
+    }
+
+    @Test
+    public void aLostSessionKeepsItsCauseWhenJettyThenClosesTheStream() {
+        PushConnection connection = openConnection();
+
+        new PushSessionHandler(connection).onFailure(session, new ClosedChannelException(), Callback.NOOP);
+        connection.onStreamEnded(session.hashCode(), "stream closed");
+        connection.onSessionClosed(session.hashCode());
+
+        assertClosed(connection);
+        assertThat(connection.getFailure(), is("java.nio.channels.ClosedChannelException"));
     }
 
     @Test

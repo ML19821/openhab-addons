@@ -306,15 +306,8 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
     }
 
     @Override
-    public synchronized void onSessionFailed(int sessionHashCode) {
-        cancelWaitForPing();
-        Session currentSession = session;
-        if (currentSession != null && currentSession.hashCode() == sessionHashCode) {
-            setState(FAILED);
-        } else {
-            logger.debug("Received a session failed for session {}, but the current session is {}", sessionHashCode,
-                    currentSession != null ? currentSession.hashCode() : "<not set>");
-        }
+    public synchronized void onSessionFailed(int sessionHashCode, String reason) {
+        onStreamEnded(sessionHashCode, reason);
     }
 
     @Override
