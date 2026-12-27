@@ -46,6 +46,10 @@ public class FreeAtHomeHttpCommunicationException extends Exception {
         return this.errorCode;
     }
 
+    public boolean hasHttpStatus() {
+        return this.errorCode != 0;
+    }
+
     @Override
     public String toString() {
         return "FreeAtHomeHttpCommunicationException [errorMessage=" + errorMessage + ", errorCode=" + errorCode + "]";
