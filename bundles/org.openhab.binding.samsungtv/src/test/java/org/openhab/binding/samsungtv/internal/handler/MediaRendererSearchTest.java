@@ -17,7 +17,6 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import java.net.URI;
-import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -58,7 +57,7 @@ public class MediaRendererSearchTest {
     private final Queue<Runnable> queuedSearches = new ArrayDeque<>();
     private boolean missing = true;
     private int searches = 0;
-    private Instant now = Instant.parse("2026-12-26T12:00:00Z");
+    private long now = 0;
     private final MediaRendererSearch mediaRendererSearch = new MediaRendererSearch(queuedSearches::add, () -> missing,
             () -> searches++, () -> now);
 
@@ -166,12 +165,12 @@ public class MediaRendererSearchTest {
         runQueuedSearches();
         assertEquals(1, searches);
 
-        now = now.plus(MediaRendererSearch.REPEAT_INTERVAL).minusMillis(1);
+        now += MediaRendererSearch.REPEAT_INTERVAL.toNanos() - 1;
         mediaRendererSearch.knownDeviceAnnounced();
         runQueuedSearches();
         assertEquals(1, searches);
 
-        now = now.plusMillis(1);
+        now++;
         mediaRendererSearch.knownDeviceAnnounced();
         runQueuedSearches();
         assertEquals(2, searches);
@@ -204,6 +203,15 @@ public class MediaRendererSearchTest {
     public void knownDeviceOfTheTvSearchesForTheMediaRenderer() throws Exception {
         handler.remoteDeviceUpdated(upnpService.getRegistry(), register(TV, "dialreceiver"));
         verifySearch();
+    }
+
+    @Test
+    public void knownDeviceOfTheTvAnnouncedAgainDoesNotSearchAgain() throws Exception {
+        RemoteDevice device = register(TV, "dialreceiver");
+        handler.remoteDeviceUpdated(upnpService.getRegistry(), device);
+        verifySearch();
+        handler.remoteDeviceUpdated(upnpService.getRegistry(), device);
+        verify(upnpService.getControlPoint(), after(3000).times(1)).search(any(), anyInt());
     }
 
     @Test

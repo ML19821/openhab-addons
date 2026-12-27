@@ -18,7 +18,6 @@ import static org.openhab.binding.samsungtv.internal.config.SamsungTvConfigurati
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.time.InstantSource;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -150,7 +149,7 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
             this::hasArtMode, this::isTvWithoutArtModeReportedOn, this::poweredOn);
     private final MediaRendererSearch mediaRendererSearch = new MediaRendererSearch(
             search -> scheduler.schedule(search, MEDIA_RENDERER_SEARCH_DELAY_MS, TimeUnit.MILLISECONDS),
-            this::isMediaRendererMissing, this::searchMediaRenderer, InstantSource.system());
+            this::isMediaRendererMissing, this::searchMediaRenderer, System::nanoTime);
 
     /** Description of the json returned for the information endpoint */
     @NonNullByDefault({})

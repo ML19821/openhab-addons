@@ -13,16 +13,15 @@
 package org.openhab.binding.samsungtv.internal.handler;
 
 import java.time.Duration;
-import java.time.Instant;
-import java.time.InstantSource;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 
 /**
  * The {@link MediaRendererSearch} searches for the MediaRenderer of a TV if jUPnP knows only other devices of the TV.
- * jUPnP drops a device whose description cannot be read, and the TV may not announce it again for a long time.
+ * jUPnP does not add a device whose description cannot be read, and the TV may not announce it again for a long time.
  *
  * @author Martin Littkovsky - Initial contribution
  */
@@ -35,16 +34,17 @@ class MediaRendererSearch {
     private final Consumer<Runnable> afterAnnouncements;
     private final BooleanSupplier missing;
     private final Runnable search;
-    private final InstantSource clock;
+    private final LongSupplier nanoTime;
     private boolean queued = false;
-    private Instant lastSearch = Instant.EPOCH;
+    private long lastSearch;
 
     MediaRendererSearch(Consumer<Runnable> afterAnnouncements, BooleanSupplier missing, Runnable search,
-            InstantSource clock) {
+            LongSupplier nanoTime) {
         this.afterAnnouncements = afterAnnouncements;
         this.missing = missing;
         this.search = search;
-        this.clock = clock;
+        this.nanoTime = nanoTime;
+        lastSearch = nanoTime.getAsLong() - REPEAT_INTERVAL.toNanos();
     }
 
     void devicesChecked() {
@@ -62,7 +62,7 @@ class MediaRendererSearch {
     }
 
     private synchronized boolean reserveSearch(boolean onlyAfterInterval) {
-        if (queued || (onlyAfterInterval && clock.instant().isBefore(lastSearch.plus(REPEAT_INTERVAL)))) {
+        if (queued || (onlyAfterInterval && nanoTime.getAsLong() - lastSearch < REPEAT_INTERVAL.toNanos())) {
             return false;
         }
         queued = true;
@@ -74,7 +74,7 @@ class MediaRendererSearch {
         synchronized (this) {
             queued = false;
             if (stillMissing) {
-                lastSearch = clock.instant();
+                lastSearch = nanoTime.getAsLong();
             }
         }
         if (stillMissing) {
