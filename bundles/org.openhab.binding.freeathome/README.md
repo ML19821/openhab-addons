@@ -44,6 +44,10 @@ It requires a System Access Point with version 2.6.1 or higher.
 Virtual device in the free@home smart-home system needs continuous keep-alive signal otherwise the free@home device is marked as unresponsive.
 This keep-alive signal must be provided by a user script or set the TTL value of the virtual device to "-1" during the creation of the virtual device.
 
+**Information about unresponsive devices**
+The Thing of a device that free@home marks as unresponsive is OFFLINE until the device responds again.
+This includes virtual devices without a keep-alive signal.
+
 ## Tested SysAP Versions
 
 | Version | Supported |
