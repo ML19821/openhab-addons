@@ -172,8 +172,6 @@ public class PushConnection implements PushSessionHandler.Listener, PushStreamAd
             waitForPing = scheduler.schedule(() -> onStreamEnded(session.hashCode(), "ping timeout"), PING_TIMEOUT,
                     TimeUnit.SECONDS);
             session.ping(new PingFrame(false), Callback.NOOP);
-        } else if (state != CLOSED && session != null && session.isClosed()) {
-            onStreamEnded(session.hashCode(), "session closed");
         }
     }
 

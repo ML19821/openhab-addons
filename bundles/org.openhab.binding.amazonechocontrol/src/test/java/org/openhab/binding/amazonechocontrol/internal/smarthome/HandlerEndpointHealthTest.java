@@ -64,7 +64,7 @@ class HandlerEndpointHealthTest extends JavaTest {
             "{levelPercentage: 80} | OFF", //
             "{levelPercentage: 5} | ON" })
     @SuppressWarnings("null")
-    void lowBatteryIsOnOnlyWhenTheBatteryIsLow(String battery, OnOffType lowBattery) {
+    void lowBatteryFollowsTheReportedState(String battery, OnOffType lowBattery) {
         reportBattery(battery);
 
         verify(deviceHandler).updateState("lowBattery", lowBattery);

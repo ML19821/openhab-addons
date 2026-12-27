@@ -189,14 +189,16 @@ public class PushConnectionTest {
     }
 
     @Test
-    public void aSessionFoundClosedByAnEarlyPingIsNotReplacedRightAway() {
+    public void aPingLeavesASessionWithGoAwayToItsScheduledClose() {
         PushConnection connection = openConnection();
         receiveGoAway(connection);
 
         connection.sendPing();
 
+        assertThat(connection.getState(), is(State.CONNECTED));
+        assertThat(connection.getFailure(), is(nullValue()));
+        scheduledClose().task.run();
         assertClosed(connection);
-        reopen(connection, State.CLOSED);
     }
 
     @Test

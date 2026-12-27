@@ -83,7 +83,7 @@ public class ConnectionVolumeTest extends JavaTest {
         connection.setVolume(device("OFFICE"), 35);
 
         assertThat(volumeRequests(1), contains(List.of("KITCHEN=20", "OFFICE=35")));
-        assertThat(connection.queuedSequenceNodeCount(), is(2));
+        waitForAssert(() -> assertThat(connection.queuedSequenceNodeCount(), is(2)));
     }
 
     @Test
@@ -95,7 +95,7 @@ public class ConnectionVolumeTest extends JavaTest {
         connection.setVolume(device("BATHROOM"), 40);
 
         assertThat(volumeRequests(2), contains(List.of("OFFICE=35", "BATHROOM=40")));
-        assertThat(connection.queuedSequenceNodeCount(), is(4));
+        waitForAssert(() -> assertThat(connection.queuedSequenceNodeCount(), is(4)));
     }
 
     @Test

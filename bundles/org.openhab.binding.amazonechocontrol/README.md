@@ -16,7 +16,7 @@ Upgrade notice:
   Using commands to that channel is deprecated and will stop working in future versions.
   Please use the `textToSpeech` channel instead.
 - The `lowBattery` channel of smart home devices was inverted if Amazon reports a battery state: `ON` for a battery that is `OK`, `OFF` for a low one.
-  It is now `ON` for a low battery, so please adjust rules that inverted the value.
+  Since version 5.4.0 it is `ON` for a low battery and for a state the binding does not know, so please adjust rules that inverted the value.
   Devices that only report a battery level were not affected.
 
 ## What this can be used for

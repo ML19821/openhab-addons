@@ -92,23 +92,10 @@
 				</tags>
 			</update-channel>
 		</instruction-set>
+		<!-- the handler creates the channels again, with the tags of their channel type -->
 		<instruction-set targetVersion="3">
-			<update-channel id="relativeHumidity">
-				<type>amazonechocontrol:relativeHumidity</type>
-				<label>Humidity</label>
-				<tags>
-					<point>Measurement</point>
-					<property>Humidity</property>
-				</tags>
-			</update-channel>
-			<update-channel id="humidity">
-				<type>amazonechocontrol:relativeHumidity</type>
-				<label>Humidity</label>
-				<tags>
-					<point>Measurement</point>
-					<property>Humidity</property>
-				</tags>
-			</update-channel>
+			<remove-channel id="relativeHumidity"/>
+			<remove-channel id="humidity"/>
 		</instruction-set>
 	</thing-type>
 

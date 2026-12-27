@@ -15,7 +15,7 @@ package org.openhab.binding.amazonechocontrol.internal.handler;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
-import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -78,14 +78,15 @@ public class AccountHandlerPushStatusTest {
 
         handler.checkLoginAndData();
         verify(callback).statusUpdated(bridge, online(null));
+        clearInvocations(callback);
         handler.checkLoginAndData();
 
-        verify(callback, atLeastOnce()).statusUpdated(bridge,
+        verify(callback).statusUpdated(bridge,
                 online("@text/online.push-connection-failed [\"java.net.ConnectException: Connection refused\"]"));
     }
 
     @Test
-    public void aNewPushConnectionUpdatesTheStatusRightAway() throws ConnectionException {
+    public void aNewPushConnectionForcesALoginCheck() throws ConnectionException {
         AccountHandler handler = createHandler();
         handler.checkLoginAndData();
         handler.checkLoginAndData();
