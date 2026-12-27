@@ -91,8 +91,33 @@ public class FreeAtHomeDiscoveryServiceTest {
     }
 
     @Test
-    public void failedScanRemovesNothing() {
+    public void deviceWithoutDescriptionDoesNotStopTheScan() {
         gateway.beforeFirstDevice = () -> {
+            throw new FreeAtHomeHttpCommunicationException(0, "no answer");
+        };
+
+        scan();
+
+        assertEquals(Set.of(LAMP, BLIND, DELETED, LAMP_OF_OTHER_GATEWAY), inbox.things());
+    }
+
+    @Test
+    public void restartedScanIsNotEndedByTheOneBefore() {
+        gateway.beforeFirstDevice = () -> {
+            gateway.beforeFirstDevice = () -> {
+            };
+            discovery.startScan(null);
+            throw new FreeAtHomeHttpCommunicationException(0, "interrupted");
+        };
+
+        scan();
+
+        assertEquals(Set.of(LAMP, BLIND, LAMP_OF_OTHER_GATEWAY), inbox.things());
+    }
+
+    @Test
+    public void scanWithoutDeviceListRemovesNothing() {
+        gateway.beforeDeviceList = () -> {
             throw new FreeAtHomeHttpCommunicationException(0, "no answer");
         };
 
@@ -147,6 +172,8 @@ public class FreeAtHomeDiscoveryServiceTest {
     }
 
     private static class Gateway extends FreeAtHomeBridgeHandler {
+        private Step beforeDeviceList = () -> {
+        };
         private Step beforeFirstDevice = () -> {
         };
 
@@ -155,7 +182,8 @@ public class FreeAtHomeDiscoveryServiceTest {
         }
 
         @Override
-        public List<String> getDeviceDeviceList() {
+        public List<String> getDeviceDeviceList() throws FreeAtHomeHttpCommunicationException {
+            beforeDeviceList.run();
             return List.of(LAMP.getId(), BLIND.getId());
         }
 
