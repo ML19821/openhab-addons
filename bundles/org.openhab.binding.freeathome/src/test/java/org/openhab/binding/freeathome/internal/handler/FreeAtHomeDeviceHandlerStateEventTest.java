@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -422,7 +423,7 @@ public class FreeAtHomeDeviceHandlerStateEventTest {
         when(response.getContentAsString()).thenReturn("""
                 { "00000000-0000-0000-0000-000000000000": { "values": %s } }
                 """.formatted(values));
-        Request request = mock(Request.class);
+        Request request = mock(Request.class, RETURNS_SELF);
         when(request.send()).thenReturn(response);
         HttpClient httpClient = mock(HttpClient.class);
         when(httpClient.newRequest(anyString())).thenReturn(request);
