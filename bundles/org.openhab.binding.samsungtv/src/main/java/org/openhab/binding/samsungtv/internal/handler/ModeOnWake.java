@@ -53,6 +53,17 @@ class ModeOnWake {
         wakingUntil = now + WAKING_MS;
     }
 
+    /** @return true once for an ON command that is still pending, so a TV never gets the key twice for it */
+    synchronized boolean wakeByKey() {
+        long now = clock.getAsLong();
+        if (now < until) {
+            until = 0;
+            wakingUntil = now + WAKING_MS;
+            return true;
+        }
+        return false;
+    }
+
     synchronized void clear() {
         until = 0;
         wakingUntil = 0;
