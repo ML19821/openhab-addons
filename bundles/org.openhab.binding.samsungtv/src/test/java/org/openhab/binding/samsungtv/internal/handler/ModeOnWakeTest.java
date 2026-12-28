@@ -114,28 +114,33 @@ public class ModeOnWakeTest {
     }
 
     @Test
-    public void restartCountsAsWakingAgain() {
+    public void countsAsWakingAgainFromTheKeyOn() {
         modeOnWake.set(false);
         now.addAndGet(20000);
-        assertTrue(modeOnWake.restart());
+        assertTrue(modeOnWake.wakeByKey());
         now.addAndGet(14999);
         assertTrue(modeOnWake.retarget(false));
     }
 
     @Test
-    public void restartKeepsTheCommandedMode() {
-        modeOnWake.set(true);
-        now.addAndGet(20000);
-        assertTrue(modeOnWake.restart());
-        now.addAndGet(59999);
-        assertTrue(modeOnWake.take(false));
+    public void oneOnCommandAllowsOneKey() {
+        modeOnWake.set(false);
+        assertTrue(modeOnWake.wakeByKey());
+        assertFalse(modeOnWake.wakeByKey());
     }
 
     @Test
-    public void offBeforeRestartEndsTheWake() {
+    public void noKeyAMinuteAfterTheOnCommand() {
+        modeOnWake.set(false);
+        now.addAndGet(60000);
+        assertFalse(modeOnWake.wakeByKey());
+    }
+
+    @Test
+    public void noKeyAfterOff() {
         modeOnWake.set(false);
         modeOnWake.clear();
-        assertFalse(modeOnWake.restart());
+        assertFalse(modeOnWake.wakeByKey());
         assertFalse(modeOnWake.retarget(false));
     }
 

@@ -70,7 +70,7 @@ public class WolSendTest {
     @Test
     public void powerOnReachesATvThatStaysInStandbyAfterWol() {
         when(handler.isTvWithoutArtModeReported("standby")).thenReturn(true);
-        when(handler.restartModeOnWake()).thenReturn(true);
+        when(handler.wakeByKey()).thenReturn(true);
 
         switchOn();
 
@@ -81,7 +81,7 @@ public class WolSendTest {
     @Test
     public void offBeforeTheRepeatSendsNoKey() {
         when(handler.isTvWithoutArtModeReported("standby")).thenReturn(true);
-        when(handler.restartModeOnWake()).thenReturn(false);
+        when(handler.wakeByKey()).thenReturn(false);
 
         switchOn();
 
@@ -95,7 +95,7 @@ public class WolSendTest {
 
         verify(service).handleCommand(POWER, OnOffType.ON);
         verifyNoKey();
-        verify(handler, never()).restartModeOnWake();
+        verify(handler, never()).wakeByKey();
     }
 
     @Test

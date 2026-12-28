@@ -53,10 +53,12 @@ class ModeOnWake {
         wakingUntil = now + WAKING_MS;
     }
 
-    /** @return false if no ON command is pending any more, for example after an OFF command */
-    synchronized boolean restart() {
-        if (clock.getAsLong() < until) {
-            set(artMode);
+    /** @return true once for an ON command that is still pending, so a TV never gets the key twice for it */
+    synchronized boolean wakeByKey() {
+        long now = clock.getAsLong();
+        if (now < until) {
+            until = 0;
+            wakingUntil = now + WAKING_MS;
             return true;
         }
         return false;

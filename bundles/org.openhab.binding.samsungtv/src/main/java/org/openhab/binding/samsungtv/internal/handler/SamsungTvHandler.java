@@ -672,8 +672,8 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
         modeOnWake.set(artMode);
     }
 
-    public boolean restartModeOnWake() {
-        return modeOnWake.restart();
+    public boolean wakeByKey() {
+        return modeOnWake.wakeByKey();
     }
 
     public void clearModeOnWake() {

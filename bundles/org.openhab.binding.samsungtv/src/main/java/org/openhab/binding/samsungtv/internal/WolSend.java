@@ -128,7 +128,7 @@ public class WolSend {
         handler.getScheduler().schedule(() -> {
             if (service.isUpnp() || !handler.isTvWithoutArtModeReported("standby")) {
                 service.handleCommand(channel, command);
-            } else if (handler.restartModeOnWake()) {
+            } else if (handler.wakeByKey()) {
                 logger.debug("{}: TV is still in standby after WOL, sending KEY_POWER", host);
                 service.sendKeys(KeyCode.KEY_POWER);
             }
