@@ -82,6 +82,24 @@ public class RemoteControllerServiceTest {
     }
 
     @Test
+    @SuppressWarnings("null")
+    public void onlyAPowerKeyForOnAsksTheTvUntilItIsOn() throws Exception {
+        RemoteControllerService service = new RemoteControllerService("192.168.1.10", 8002, false, handler) {
+            @Override
+            public boolean checkConnection() {
+                return true;
+            }
+        };
+
+        service.handleCommand(POWER, OnOffType.ON);
+        verify(handler).askUntilOn();
+
+        when(handler.getPowerState()).thenReturn(true);
+        service.handleCommand(POWER, OnOffType.OFF);
+        verify(handler).askUntilOn();
+    }
+
+    @Test
     public void powerUpdateQueuedBeforeStopIsDropped() throws Exception {
         RemoteControllerService service = new RemoteControllerService("192.168.1.10", 8002, false, handler);
         service.powerUpdatedAsync(true, false);

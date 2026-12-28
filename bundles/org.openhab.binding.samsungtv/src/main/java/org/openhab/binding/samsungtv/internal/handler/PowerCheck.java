@@ -13,6 +13,7 @@
 package org.openhab.binding.samsungtv.internal.handler;
 
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -21,14 +22,18 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 /**
  * The {@link PowerCheck} asks a TV whether it is on after it announced itself over UPnP while power is not ON. A TV
  * that comes back from a power cut announces itself in standby, and switching it on later only repeats the
- * announcement. A TV in standby announces itself too, so an announcement never sets power OFF.
+ * announcement. A TV in standby announces itself too, so an announcement never sets power OFF. A TV woken by a key
+ * may not announce itself at all, so it is asked until it reports on.
  *
  * @author Martin Littkovsky - Initial contribution
  */
 @NonNullByDefault
 class PowerCheck {
 
+    static final int CHECKS_AFTER_KEY = 10;
+
     private final AtomicBoolean queued = new AtomicBoolean();
+    private final AtomicInteger checksLeft = new AtomicInteger();
     private final Object handlerLock;
     private final Consumer<Runnable> afterAnnouncements;
     private final BooleanSupplier awaitsPowerOn;
@@ -50,8 +55,15 @@ class PowerCheck {
      * Announcements arrive in bursts, and all of them that arrive while a check is queued share that check.
      */
     void announced() {
-        if (mayBeOn() && queued.compareAndSet(false, true)) {
-            afterAnnouncements.accept(this::check);
+        if (mayBeOn()) {
+            queueCheck();
+        }
+    }
+
+    void askUntilOn() {
+        if (mayBeOn()) {
+            checksLeft.set(CHECKS_AFTER_KEY);
+            queueCheck();
         }
     }
 
@@ -68,12 +80,23 @@ class PowerCheck {
 
     private void check() {
         queued.set(false);
-        if (mayBeOn() && reportedOn.getAsBoolean()) {
+        if (!mayBeOn()) {
+            checksLeft.set(0);
+        } else if (reportedOn.getAsBoolean()) {
+            checksLeft.set(0);
             synchronized (handlerLock) {
                 if (mayBeOn()) {
                     poweredOn.run();
                 }
             }
+        } else if (checksLeft.decrementAndGet() > 0) {
+            queueCheck();
+        }
+    }
+
+    private void queueCheck() {
+        if (queued.compareAndSet(false, true)) {
+            afterAnnouncements.accept(this::check);
         }
     }
 

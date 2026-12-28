@@ -114,6 +114,37 @@ public class ModeOnWakeTest {
     }
 
     @Test
+    public void countsAsWakingAgainFromTheKeyOn() {
+        modeOnWake.set(false);
+        now.addAndGet(20000);
+        assertTrue(modeOnWake.wakeByKey());
+        now.addAndGet(14999);
+        assertTrue(modeOnWake.retarget(false));
+    }
+
+    @Test
+    public void oneOnCommandAllowsOneKey() {
+        modeOnWake.set(false);
+        assertTrue(modeOnWake.wakeByKey());
+        assertFalse(modeOnWake.wakeByKey());
+    }
+
+    @Test
+    public void noKeyAMinuteAfterTheOnCommand() {
+        modeOnWake.set(false);
+        now.addAndGet(60000);
+        assertFalse(modeOnWake.wakeByKey());
+    }
+
+    @Test
+    public void noKeyAfterOff() {
+        modeOnWake.set(false);
+        modeOnWake.clear();
+        assertFalse(modeOnWake.wakeByKey());
+        assertFalse(modeOnWake.retarget(false));
+    }
+
+    @Test
     public void notWakingWithoutCommand() {
         assertFalse(modeOnWake.retarget(true));
         modeOnWake.woke();

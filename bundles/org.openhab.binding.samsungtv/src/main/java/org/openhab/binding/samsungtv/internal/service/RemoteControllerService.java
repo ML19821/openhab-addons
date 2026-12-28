@@ -326,6 +326,9 @@ public class RemoteControllerService implements SamsungTvService {
                         if (OnOffType.ON.equals(command) != getPowerState()) {
                             // send key only to toggle state
                             sendKeys(KeyCode.KEY_POWER);
+                            if (OnOffType.ON.equals(command)) {
+                                handler.askUntilOn();
+                            }
                             if (OnOffType.ON.equals(command) && !artMode && getArtModeSupported()) {
                                 // waking from standby, see requestModeIfWaking()
                                 handler.setModeOnWake(false);

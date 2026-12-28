@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.binding.samsungtv.internal.handler.SamsungTvHandler;
+import org.openhab.binding.samsungtv.internal.protocol.KeyCode;
 import org.openhab.binding.samsungtv.internal.service.RemoteControllerService;
 import org.openhab.binding.samsungtv.internal.service.api.SamsungTvService;
 import org.openhab.core.library.types.OnOffType;
@@ -125,7 +126,13 @@ public class WolSend {
         // send command in 2 seconds to allow time for connection to re-establish
         logger.debug("{}: resend command {} to channel {} in 2 seconds...", host, command, channel);
         handler.getScheduler().schedule(() -> {
-            service.handleCommand(channel, command);
+            if (service.isUpnp() || !handler.isTvWithoutArtModeReported("standby")) {
+                service.handleCommand(channel, command);
+            } else if (handler.wakeByKey()) {
+                logger.debug("{}: TV is still in standby after WOL, sending KEY_POWER", host);
+                service.sendKeys(KeyCode.KEY_POWER);
+                handler.askUntilOn();
+            }
         }, 2000, TimeUnit.MILLISECONDS);
     }
 
