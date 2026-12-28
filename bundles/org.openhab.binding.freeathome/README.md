@@ -53,7 +53,7 @@ A scene that starts while the Binding is not connected is not reported.
 Switching the device in the free@home app does not trigger it.
 free@home assigns the scene number.
 To find it, start the scene once and read the number from the openHAB event log.
-The Thing of a scene does not report every start, for example not when the scene is started in the free@home web interface.
+The Thing of a scene does not report when the scene is started.
 To react to a scene, add a virtual switch to it and use the `scene` channel of the switch.
 
 ## Tested SysAP Versions
@@ -96,7 +96,7 @@ If a free@home system device has multiple smart-home channels (e.g. 4x DIN/rail 
 A scene is discovered as a Thing with a device ID that starts with `FFFF48`.
 Send `ON` to its `scene-control` channel to start the scene, as often as needed.
 `OFF` and all other values are ignored, because a scene cannot be switched off.
-The channel does not show whether the scene is active.
+The channel does not show whether the scene is active, it only reports `OFF`.
 Use a button that always sends `ON`, as in the sitemap example below, because a toggle can send `OFF`.
 An `ON` to a group that contains the item starts the scene too.
 If the SysAP rejects a start, the Thing goes `OFFLINE` until the next command.

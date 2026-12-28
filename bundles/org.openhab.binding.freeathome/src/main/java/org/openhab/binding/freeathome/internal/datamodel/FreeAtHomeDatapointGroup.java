@@ -24,6 +24,8 @@ import org.openhab.binding.freeathome.internal.valuestateconverter.DecimalValueS
 import org.openhab.binding.freeathome.internal.valuestateconverter.ShuttercontrolValueStateConverter;
 import org.openhab.binding.freeathome.internal.valuestateconverter.ValueStateConverter;
 import org.openhab.core.library.CoreItemFactory;
+import org.openhab.core.library.types.OnOffType;
+import org.openhab.core.types.State;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -267,6 +269,16 @@ public class FreeAtHomeDatapointGroup {
         ValueStateConverter maskedConverter = maskedOutputConverter;
         if (maskedConverter != null) {
             return maskedConverter;
+        }
+
+        if (sceneStart) {
+            return new BooleanValueStateConverter() {
+                @Override
+                public State convertToState(String value) {
+                    // a scene has no end that would set the item back from ON
+                    return OnOffType.OFF;
+                }
+            };
         }
 
         ValueStateConverter valueStateConverter = new BooleanValueStateConverter();
