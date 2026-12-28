@@ -125,8 +125,20 @@ public class WolSend {
         // send command in 2 seconds to allow time for connection to re-establish
         logger.debug("{}: resend command {} to channel {} in 2 seconds...", host, command, channel);
         handler.getScheduler().schedule(() -> {
-            service.handleCommand(channel, command);
+            if (handler.isStandbyConfirmed()) {
+                logger.debug("{}: TV is still in standby after WOL, sending KEY_POWER", host);
+                sendPowerKey(service);
+            } else {
+                service.handleCommand(channel, command);
+            }
         }, 2000, TimeUnit.MILLISECONDS);
+    }
+
+    private void sendPowerKey(RemoteControllerService service) {
+        handler.clearModeOnWake();
+        service.handleCommand(channel, command);
+        // a repeated ON command would switch the waking TV off again
+        handler.setModeOnWake(false);
     }
 
     private void wolCheckPeriodic() {

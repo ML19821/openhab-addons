@@ -903,7 +903,7 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
      * @return true only if the TV itself reports standby. REST also reports standby in art mode on 2025 and later
      *         Frame TV's, and a TV that does not answer says nothing about its mode, so neither confirms standby
      */
-    private boolean isStandbyConfirmed() {
+    public boolean isStandbyConfirmed() {
         Optional<String> ipControlState = fetchIpControlPowerState();
         if (ipControlState.isPresent()) {
             return "standby".equals(ipControlState.get());
