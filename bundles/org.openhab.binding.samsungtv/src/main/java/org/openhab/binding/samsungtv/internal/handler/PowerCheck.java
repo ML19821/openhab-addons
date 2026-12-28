@@ -23,7 +23,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
  * The {@link PowerCheck} asks a TV whether it is on after it announced itself over UPnP while power is not ON. A TV
  * that comes back from a power cut announces itself in standby, and switching it on later only repeats the
  * announcement. A TV in standby announces itself too, so an announcement never sets power OFF. A TV woken by a key
- * may not announce itself at all, so it is asked repeatedly.
+ * may not announce itself at all, so it is asked until it reports on.
  *
  * @author Martin Littkovsky - Initial contribution
  */
@@ -55,14 +55,16 @@ class PowerCheck {
      * Announcements arrive in bursts, and all of them that arrive while a check is queued share that check.
      */
     void announced() {
-        if (mayBeOn() && queued.compareAndSet(false, true)) {
-            afterAnnouncements.accept(this::check);
+        if (mayBeOn()) {
+            queueCheck();
         }
     }
 
-    void wokenByKey() {
-        checksLeft.set(CHECKS_AFTER_KEY);
-        announced();
+    void askUntilOn() {
+        if (mayBeOn()) {
+            checksLeft.set(CHECKS_AFTER_KEY);
+            queueCheck();
+        }
     }
 
     /**
@@ -88,7 +90,13 @@ class PowerCheck {
                 }
             }
         } else if (checksLeft.decrementAndGet() > 0) {
-            announced();
+            queueCheck();
+        }
+    }
+
+    private void queueCheck() {
+        if (queued.compareAndSet(false, true)) {
+            afterAnnouncements.accept(this::check);
         }
     }
 

@@ -131,7 +131,7 @@ public class PowerCheckTest {
 
     @Test
     public void aTvWokenByKeyIsAskedUntilItReportsOn() {
-        powerCheck.wokenByKey();
+        powerCheck.askUntilOn();
         queuedChecks.remove().run();
         tvIsOn = true;
         runQueuedChecks();
@@ -141,7 +141,7 @@ public class PowerCheckTest {
 
     @Test
     public void aTvThatStaysInStandbyAfterTheKeyIsNotAskedForever() {
-        powerCheck.wokenByKey();
+        powerCheck.askUntilOn();
         runQueuedChecks();
         assertEquals(PowerCheck.CHECKS_AFTER_KEY, reads);
         powerCheck.announced();
@@ -151,7 +151,7 @@ public class PowerCheckTest {
 
     @Test
     public void aTvSwitchedOffAfterItWokeByKeyIsNotAskedAgain() {
-        powerCheck.wokenByKey();
+        powerCheck.askUntilOn();
         tvIsOn = true;
         runQueuedChecks();
         powerOn = false;
@@ -159,6 +159,16 @@ public class PowerCheckTest {
         powerCheck.announced();
         runQueuedChecks();
         assertEquals(2, reads);
+    }
+
+    @Test
+    public void aTvThatIsAlreadyOnIsNotAskedAfterItsNextAnnouncements() {
+        powerOn = true;
+        powerCheck.askUntilOn();
+        powerOn = false;
+        powerCheck.announced();
+        runQueuedChecks();
+        assertEquals(1, reads);
     }
 
     @Test

@@ -131,6 +131,7 @@ public class WolSend {
             } else if (handler.wakeByKey()) {
                 logger.debug("{}: TV is still in standby after WOL, sending KEY_POWER", host);
                 service.sendKeys(KeyCode.KEY_POWER);
+                handler.askUntilOn();
             }
         }, 2000, TimeUnit.MILLISECONDS);
     }

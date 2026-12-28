@@ -75,6 +75,7 @@ public class WolSendTest {
         switchOn();
 
         verify(service).sendKeys(KeyCode.KEY_POWER);
+        verify(handler).askUntilOn();
         verifyNoCommand();
     }
 
