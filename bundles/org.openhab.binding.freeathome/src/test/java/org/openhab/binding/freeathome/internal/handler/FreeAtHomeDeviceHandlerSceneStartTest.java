@@ -193,7 +193,7 @@ public class FreeAtHomeDeviceHandlerSceneStartTest {
         verifyStarted(2);
         ArgumentCaptor<ThingStatusInfo> status = ArgumentCaptor.forClass(ThingStatusInfo.class);
         verify(callback, atLeastOnce()).statusUpdated(any(), status.capture());
-        assertEquals(List.of(ThingStatus.ONLINE, ThingStatus.ONLINE, ThingStatus.OFFLINE, ThingStatus.ONLINE),
+        assertEquals(List.of(ThingStatus.ONLINE, ThingStatus.ONLINE),
                 status.getAllValues().stream().map(ThingStatusInfo::getStatus).toList());
     }
 

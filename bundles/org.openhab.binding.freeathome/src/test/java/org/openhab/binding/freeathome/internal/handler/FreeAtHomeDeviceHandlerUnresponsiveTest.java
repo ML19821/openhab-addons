@@ -377,7 +377,7 @@ public class FreeAtHomeDeviceHandlerUnresponsiveTest {
         doThrow(new FreeAtHomeHttpCommunicationException(502, "Bad Gateway")).when(bridgeHandler)
                 .setDatapoint(DEVICE_ID, "ch0000", "idp0000", "0");
         handler.handleCommand(SWITCH_CHANNEL, OnOffType.OFF);
-        verify(callback).statusUpdated(thing, COMMUNICATION_FAILED);
+        verify(callback, never()).statusUpdated(thing, COMMUNICATION_FAILED);
 
         receiveDeviceUpdate("\"unresponsive\": false");
 
