@@ -14,6 +14,7 @@ package org.openhab.binding.freeathome.internal.handler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.inOrder;
@@ -30,6 +31,10 @@ import java.util.Locale;
 import java.util.Map;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jetty.client.ContentResponse;
+import org.eclipse.jetty.client.HttpClient;
+import org.eclipse.jetty.client.Request;
+import org.eclipse.jetty.http.HttpStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -46,6 +51,7 @@ import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.IncreaseDecreaseType;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.PercentType;
+import org.openhab.core.library.types.StringType;
 import org.openhab.core.library.types.UpDownType;
 import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.Channel;
@@ -57,6 +63,7 @@ import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.ThingHandlerCallback;
 import org.openhab.core.thing.binding.builder.ChannelBuilder;
 import org.openhab.core.types.RefreshType;
+import org.openhab.core.types.UnDefType;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -79,6 +86,7 @@ public class FreeAtHomeDeviceHandlerStateEventTest {
     private static final String MOVEMENT_EVENT = DEVICE_ID + "/ch0000/odp0001";
     private static final ChannelUID MOVE_CHANNEL = new ChannelUID(DEVICE_UID, "ch0000", "move-up-down");
     private static final ChannelUID ADJUST_CHANNEL = new ChannelUID(DEVICE_UID, "ch0000", "adjust-up-down");
+    private static final String SWITCH_EVENT = DEVICE_ID + "/ch0000/odp0000";
 
     private static final String ROOM_TEMPERATURE_CONTROLLER = """
             "functionID": "23", "displayName": "RTC",
@@ -343,5 +351,138 @@ public class FreeAtHomeDeviceHandlerStateEventTest {
         return JsonParser.parseString("""
                 { "%s": { "outputs": { "%s": { "value": "%s", "pairingID": 256 } } } }
                 """.formatted(channelId, datapointId, value)).getAsJsonObject();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "invalid", "NaN", "\u221e", "" })
+    public void unreadableNumberEventMakesItsChannelsUndefined(String value)
+            throws FreeAtHomeHttpCommunicationException {
+        initialize(ROOM_TEMPERATURE_CONTROLLER, List.of());
+
+        handler.onDeviceStateChanged(STATUS_INDICATION_EVENT, value);
+
+        verify(callback).stateUpdated(STATUS_INDICATION_CHANNEL, UnDefType.UNDEF);
+        verify(callback).stateUpdated(ECO_MODE_CHANNEL, UnDefType.UNDEF);
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "1, ON", "1.0, ON", "0, OFF", "2, OFF", "1.5, OFF" })
+    public void onlyOneSwitchesOn(String value, OnOffType expectedState) throws FreeAtHomeHttpCommunicationException {
+        initialize(SWITCH_ACTUATOR, List.of());
+
+        handler.onDeviceStateChanged(SWITCH_EVENT, value);
+
+        verify(callback).stateUpdated(SWITCH_CHANNEL, expectedState);
+    }
+
+    @Test
+    public void unreadableColorTemperatureEventIsUndefined() throws FreeAtHomeHttpCommunicationException {
+        initialize(COLOR_TEMPERATURE_LAMP, List.of());
+
+        handler.onDeviceStateChanged(DEVICE_ID + "/ch0000/odp0003", "invalid");
+
+        verify(callback).stateUpdated(COLOR_TEMPERATURE_CHANNEL, UnDefType.UNDEF);
+    }
+
+    @Test
+    public void unreadableSwitchEventIsNotReportedAsOff() throws FreeAtHomeHttpCommunicationException {
+        initialize(SWITCH_ACTUATOR, List.of());
+
+        handler.onDeviceStateChanged(SWITCH_EVENT, "invalid");
+
+        verify(callback).stateUpdated(SWITCH_CHANNEL, UnDefType.UNDEF);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "\"invalid\"", "null", "{}", "[]" })
+    @SuppressWarnings("null")
+    public void unreadableValueDoesNotStopTheRestOfTheMessage(String value)
+            throws FreeAtHomeHttpCommunicationException {
+        initialize(ROOM_TEMPERATURE_CONTROLLER, List.of());
+        FreeAtHomeDeviceHandler nextDevice = mock(FreeAtHomeDeviceHandler.class);
+        FreeAtHomeBridgeHandler eventSource = new FreeAtHomeBridgeHandler(bridge, mock(HttpClient.class));
+        eventSource.registerDeviceStateListener(DEVICE_ID, handler);
+        eventSource.registerDeviceStateListener("ABB700000002", nextDevice);
+
+        eventSource.setDatapointOnWebsocketFeedback("""
+                { "00000000-0000-0000-0000-000000000000": { "datapoints": {
+                    "ABB700000001/ch0000/odp0009": %s, "ABB700000002/ch0000/odp0000": "1" } } }
+                """.formatted(value));
+
+        verify(callback).stateUpdated(STATUS_INDICATION_CHANNEL, UnDefType.UNDEF);
+        verify(nextDevice).onDeviceStateChanged("ABB700000002/ch0000/odp0000", "1");
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "[null], ''", "[{}], ''", "[[]], ''", "[], ''", "'[\"\"]', 0", "'[\"68\"]', 68" })
+    @SuppressWarnings("null")
+    public void missingValueIsReadAsEmptyText(String values, String expectedValue) throws Exception {
+        ContentResponse response = mock(ContentResponse.class);
+        when(response.getStatus()).thenReturn(HttpStatus.OK_200);
+        when(response.getContentAsString()).thenReturn("""
+                { "00000000-0000-0000-0000-000000000000": { "values": %s } }
+                """.formatted(values));
+        Request request = mock(Request.class);
+        when(request.send()).thenReturn(response);
+        HttpClient httpClient = mock(HttpClient.class);
+        when(httpClient.newRequest(anyString())).thenReturn(request);
+
+        String value = new FreeAtHomeBridgeHandler(bridge, httpClient).getDatapoint(DEVICE_ID, "ch0000", "odp0009");
+
+        assertEquals(expectedValue, value);
+    }
+
+    @Test
+    public void unreadableMovementEventIsUndefined() throws FreeAtHomeHttpCommunicationException {
+        initialize(SHUTTER_ACTUATOR, List.of());
+
+        handler.onDeviceStateChanged(MOVEMENT_EVENT, "invalid");
+
+        verify(callback).stateUpdated(MOVE_CHANNEL, UnDefType.UNDEF);
+        verify(callback).stateUpdated(ADJUST_CHANNEL, UnDefType.UNDEF);
+    }
+
+    @Test
+    public void unknownMovementEventIsStop() throws FreeAtHomeHttpCommunicationException {
+        initialize(SHUTTER_ACTUATOR, List.of());
+
+        handler.onDeviceStateChanged(MOVEMENT_EVENT, "2.5");
+
+        verify(callback).stateUpdated(MOVE_CHANNEL, new StringType("STOP"));
+    }
+
+    @Test
+    public void unreadableValueDoesNotStopTheRefreshOfTheOtherChannels() throws FreeAtHomeHttpCommunicationException {
+        when(callback.isChannelLinked(STATUS_INDICATION_CHANNEL)).thenReturn(true);
+        when(callback.isChannelLinked(ECO_MODE_CHANNEL)).thenReturn(true);
+        when(bridgeHandler.getDatapoint(DEVICE_ID, "ch0000", "odp0009")).thenReturn("invalid", "68");
+
+        initialize(ROOM_TEMPERATURE_CONTROLLER, List.of(ChannelBuilder.create(STATUS_INDICATION_CHANNEL).build(),
+                ChannelBuilder.create(ECO_MODE_CHANNEL).build()));
+
+        verify(callback).stateUpdated(STATUS_INDICATION_CHANNEL, UnDefType.UNDEF);
+        verify(callback).stateUpdated(ECO_MODE_CHANNEL, OnOffType.ON);
+    }
+
+    @Test
+    public void unreadableCommandOfVirtualSwitchIsNotConfirmed() throws FreeAtHomeHttpCommunicationException {
+        initialize("vdev:test", SWITCH_ACTUATOR, List.of());
+
+        handler.onDeviceStateChanged(DEVICE_ID + "/ch0000/idp0000", "invalid");
+        verify(bridgeHandler, never()).setDatapoint(DEVICE_ID, "ch0000", "odp0000", "invalid");
+
+        handler.onDeviceStateChanged(DEVICE_ID + "/ch0000/idp0000", "1");
+        verify(bridgeHandler).setDatapoint(DEVICE_ID, "ch0000", "odp0000", "1");
+    }
+
+    @Test
+    public void unreadableSceneValueIsNotConfirmed() throws FreeAtHomeHttpCommunicationException {
+        initialize("vdev:installer@example.org", SWITCH_ACTUATOR, List.of());
+        forgetInitialization();
+
+        handler.onSceneTriggered(sceneOutputs("ch0000", "odp0000", "invalid"));
+
+        verify(callback).stateUpdated(SWITCH_CHANNEL, UnDefType.UNDEF);
+        verifyNoInteractions(bridgeHandler);
     }
 }
