@@ -197,9 +197,11 @@ public class FreeAtHomeDeviceHandlerSceneStartTest {
                 status.getAllValues().stream().map(ThingStatusInfo::getStatus).toList());
     }
 
-    @Test
-    public void refreshReadsTheSceneWithoutStartingIt() throws FreeAtHomeHttpCommunicationException {
-        when(bridgeHandler.getDatapoint(SCENE_ID, "ch0000", "odp0000")).thenReturn("0");
+    @ParameterizedTest
+    @ValueSource(strings = { "0", "1", "2" })
+    public void refreshReportsOffWithoutStartingTheScene(String storedValue)
+            throws FreeAtHomeHttpCommunicationException {
+        when(bridgeHandler.getDatapoint(SCENE_ID, "ch0000", "odp0000")).thenReturn(storedValue);
         initializeScene("4800", List.of());
 
         handler.handleCommand(SCENE_CHANNEL, RefreshType.REFRESH);
@@ -288,13 +290,24 @@ public class FreeAtHomeDeviceHandlerSceneStartTest {
         verifyNoStatePublished();
     }
 
-    @Test
-    public void reportedSceneNumberStillUpdatesTheChannel() throws FreeAtHomeHttpCommunicationException {
+    @ParameterizedTest
+    @ValueSource(strings = { "0", "1", "2" })
+    public void reportedStartOrNumberLeavesTheChannelOff(String reportedValue)
+            throws FreeAtHomeHttpCommunicationException {
         initializeScene("4800", List.of());
 
-        handler.onDeviceStateChanged(SCENE_ID + "/ch0000/odp0000", "2");
+        handler.onDeviceStateChanged(SCENE_ID + "/ch0000/odp0000", reportedValue);
 
         verify(callback).stateUpdated(SCENE_CHANNEL, OnOffType.OFF);
         verifyNothingWritten();
+    }
+
+    @Test
+    public void sceneFunctionOfAnotherDeviceStillReportsOn() throws FreeAtHomeHttpCommunicationException {
+        initializeDevice(OTHER_DEVICE_ID, "4800", List.of());
+
+        handler.onDeviceStateChanged(OTHER_DEVICE_ID + "/ch0000/odp0000", "1");
+
+        verify(callback).stateUpdated(SCENE_CHANNEL, OnOffType.ON);
     }
 }
