@@ -146,7 +146,7 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
     private final ModeOnWake modeOnWake = new ModeOnWake();
     private final PowerCheck powerCheck = new PowerCheck(this,
             check -> scheduler.schedule(check, POWER_CHECK_DELAY_MS, TimeUnit.MILLISECONDS), this::awaitsPowerOn,
-            this::hasArtMode, this::isTvWithoutArtModeReportedOn, this::poweredOn);
+            this::hasArtMode, () -> isTvWithoutArtModeReported("on"), this::poweredOn);
     private final MediaRendererSearch mediaRendererSearch = new MediaRendererSearch(
             search -> scheduler.schedule(search, MEDIA_RENDERER_SEARCH_DELAY_MS, TimeUnit.MILLISECONDS),
             this::isMediaRendererMissing, this::searchMediaRenderer);
@@ -672,6 +672,10 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
         modeOnWake.set(artMode);
     }
 
+    public boolean restartModeOnWake() {
+        return modeOnWake.restart();
+    }
+
     public void clearModeOnWake() {
         modeOnWake.clear();
     }
@@ -903,7 +907,7 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
      * @return true only if the TV itself reports standby. REST also reports standby in art mode on 2025 and later
      *         Frame TV's, and a TV that does not answer says nothing about its mode, so neither confirms standby
      */
-    public boolean isStandbyConfirmed() {
+    private boolean isStandbyConfirmed() {
         Optional<String> ipControlState = fetchIpControlPowerState();
         if (ipControlState.isPresent()) {
             return "standby".equals(ipControlState.get());
@@ -977,11 +981,12 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
 
     /**
      * The handler only learns whether a TV has art mode once it has seen the TV on, the TV's properties always tell.
+     * Blocks while it asks the TV for its power state, "on" or "standby".
      */
-    private boolean isTvWithoutArtModeReportedOn() {
+    public boolean isTvWithoutArtModeReported(String powerState) {
         TVProperties properties = fetchTVProperties(0, 2);
-        return "on".equals(properties.getPowerState()) && !properties.getFrameTVSupport()
-                && fetchIpControlPowerState().filter("standby"::equals).isEmpty();
+        return powerState.equals(properties.getPowerState()) && !properties.getFrameTVSupport()
+                && fetchIpControlPowerState().filter(state -> !powerState.equals(state)).isEmpty();
     }
 
     private synchronized void poweredOn() {

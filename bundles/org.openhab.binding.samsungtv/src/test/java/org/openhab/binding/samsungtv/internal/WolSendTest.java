@@ -26,7 +26,6 @@ import java.util.concurrent.TimeUnit;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.InOrder;
 import org.openhab.binding.samsungtv.internal.config.SamsungTvConfiguration;
 import org.openhab.binding.samsungtv.internal.handler.SamsungTvHandler;
 import org.openhab.binding.samsungtv.internal.protocol.KeyCode;
@@ -70,29 +69,58 @@ public class WolSendTest {
 
     @Test
     public void powerOnReachesATvThatStaysInStandbyAfterWol() {
-        when(handler.isStandbyConfirmed()).thenReturn(true);
+        when(handler.isTvWithoutArtModeReported("standby")).thenReturn(true);
+        when(handler.restartModeOnWake()).thenReturn(true);
 
         switchOn();
 
-        InOrder inOrder = inOrder(handler, service);
-        // marked as waking first, so a repeated ON command cannot send the key again
-        inOrder.verify(handler).setModeOnWake(false);
-        inOrder.verify(service).sendKeys(KeyCode.KEY_POWER);
-        verify(service, never()).handleCommand(any(), any());
+        verify(service).sendKeys(KeyCode.KEY_POWER);
+        verifyNoCommand();
     }
 
     @Test
-    public void aTvThatWolWokeStillCountsAsWaking() {
+    public void offBeforeTheRepeatSendsNoKey() {
+        when(handler.isTvWithoutArtModeReported("standby")).thenReturn(true);
+        when(handler.restartModeOnWake()).thenReturn(false);
+
+        switchOn();
+
+        verifyNoKey();
+        verifyNoCommand();
+    }
+
+    @Test
+    public void aTvThatIsNotReportedInStandbyGetsTheCommandAgain() {
         switchOn();
 
         verify(service).handleCommand(POWER, OnOffType.ON);
-        verify(service, never()).sendKeys(any(KeyCode.class));
-        verify(handler, never()).setModeOnWake(anyBoolean());
+        verifyNoKey();
+        verify(handler, never()).restartModeOnWake();
+    }
+
+    @Test
+    public void aLegacyTvGetsTheCommandAgainWithoutBeingAsked() {
+        when(service.isUpnp()).thenReturn(true);
+
+        switchOn();
+
+        verify(service).handleCommand(POWER, OnOffType.ON);
+        verify(handler, never()).isTvWithoutArtModeReported("standby");
     }
 
     private void switchOn() {
         new WolSend(handler).send(POWER, OnOffType.ON);
         wolJobs.forEach(Runnable::run);
+        // the TV needs the two seconds to report that it woke
+        verify(handler, never()).isTvWithoutArtModeReported("standby");
         resends.forEach(Runnable::run);
+    }
+
+    private void verifyNoKey() {
+        verify(service, never()).sendKeys(KeyCode.KEY_POWER);
+    }
+
+    private void verifyNoCommand() {
+        verify(service, never()).handleCommand(any(), any());
     }
 }

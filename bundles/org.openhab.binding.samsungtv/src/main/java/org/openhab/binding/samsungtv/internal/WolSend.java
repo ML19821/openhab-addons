@@ -126,13 +126,11 @@ public class WolSend {
         // send command in 2 seconds to allow time for connection to re-establish
         logger.debug("{}: resend command {} to channel {} in 2 seconds...", host, command, channel);
         handler.getScheduler().schedule(() -> {
-            if (handler.isStandbyConfirmed()) {
-                logger.debug("{}: TV is still in standby after WOL, sending KEY_POWER", host);
-                // the TV only wakes now, and another KEY_POWER would switch it off again
-                handler.setModeOnWake(false);
-                service.sendKeys(KeyCode.KEY_POWER);
-            } else {
+            if (service.isUpnp() || !handler.isTvWithoutArtModeReported("standby")) {
                 service.handleCommand(channel, command);
+            } else if (handler.restartModeOnWake()) {
+                logger.debug("{}: TV is still in standby after WOL, sending KEY_POWER", host);
+                service.sendKeys(KeyCode.KEY_POWER);
             }
         }, 2000, TimeUnit.MILLISECONDS);
     }

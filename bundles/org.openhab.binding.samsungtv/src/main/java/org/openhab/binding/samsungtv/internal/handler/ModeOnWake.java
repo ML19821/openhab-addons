@@ -53,6 +53,15 @@ class ModeOnWake {
         wakingUntil = now + WAKING_MS;
     }
 
+    /** @return false if no ON command is pending any more, for example after an OFF command */
+    synchronized boolean restart() {
+        if (clock.getAsLong() < until) {
+            set(artMode);
+            return true;
+        }
+        return false;
+    }
+
     synchronized void clear() {
         until = 0;
         wakingUntil = 0;

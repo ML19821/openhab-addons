@@ -114,6 +114,32 @@ public class ModeOnWakeTest {
     }
 
     @Test
+    public void restartCountsAsWakingAgain() {
+        modeOnWake.set(false);
+        now.addAndGet(20000);
+        assertTrue(modeOnWake.restart());
+        now.addAndGet(14999);
+        assertTrue(modeOnWake.retarget(false));
+    }
+
+    @Test
+    public void restartKeepsTheCommandedMode() {
+        modeOnWake.set(true);
+        now.addAndGet(20000);
+        assertTrue(modeOnWake.restart());
+        now.addAndGet(59999);
+        assertTrue(modeOnWake.take(false));
+    }
+
+    @Test
+    public void offBeforeRestartEndsTheWake() {
+        modeOnWake.set(false);
+        modeOnWake.clear();
+        assertFalse(modeOnWake.restart());
+        assertFalse(modeOnWake.retarget(false));
+    }
+
+    @Test
     public void notWakingWithoutCommand() {
         assertFalse(modeOnWake.retarget(true));
         modeOnWake.woke();
