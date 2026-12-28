@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.binding.samsungtv.internal.handler.SamsungTvHandler;
+import org.openhab.binding.samsungtv.internal.protocol.KeyCode;
 import org.openhab.binding.samsungtv.internal.service.RemoteControllerService;
 import org.openhab.binding.samsungtv.internal.service.api.SamsungTvService;
 import org.openhab.core.library.types.OnOffType;
@@ -127,18 +128,13 @@ public class WolSend {
         handler.getScheduler().schedule(() -> {
             if (handler.isStandbyConfirmed()) {
                 logger.debug("{}: TV is still in standby after WOL, sending KEY_POWER", host);
-                sendPowerKey(service);
+                // the TV only wakes now, and another KEY_POWER would switch it off again
+                handler.setModeOnWake(false);
+                service.sendKeys(KeyCode.KEY_POWER);
             } else {
                 service.handleCommand(channel, command);
             }
         }, 2000, TimeUnit.MILLISECONDS);
-    }
-
-    private void sendPowerKey(RemoteControllerService service) {
-        handler.clearModeOnWake();
-        service.handleCommand(channel, command);
-        // a repeated ON command would switch the waking TV off again
-        handler.setModeOnWake(false);
     }
 
     private void wolCheckPeriodic() {

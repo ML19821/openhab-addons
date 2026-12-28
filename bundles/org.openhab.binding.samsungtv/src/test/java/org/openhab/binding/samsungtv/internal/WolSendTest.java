@@ -29,6 +29,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.openhab.binding.samsungtv.internal.config.SamsungTvConfiguration;
 import org.openhab.binding.samsungtv.internal.handler.SamsungTvHandler;
+import org.openhab.binding.samsungtv.internal.protocol.KeyCode;
 import org.openhab.binding.samsungtv.internal.service.RemoteControllerService;
 import org.openhab.core.library.types.OnOffType;
 
@@ -74,10 +75,10 @@ public class WolSendTest {
         switchOn();
 
         InOrder inOrder = inOrder(handler, service);
-        inOrder.verify(handler).clearModeOnWake();
-        inOrder.verify(service).handleCommand(POWER, OnOffType.ON);
-        // from here on the TV is waking, so a repeated ON command must not send the key again
+        // marked as waking first, so a repeated ON command cannot send the key again
         inOrder.verify(handler).setModeOnWake(false);
+        inOrder.verify(service).sendKeys(KeyCode.KEY_POWER);
+        verify(service, never()).handleCommand(any(), any());
     }
 
     @Test
@@ -85,7 +86,7 @@ public class WolSendTest {
         switchOn();
 
         verify(service).handleCommand(POWER, OnOffType.ON);
-        verify(handler, never()).clearModeOnWake();
+        verify(service, never()).sendKeys(any(KeyCode.class));
         verify(handler, never()).setModeOnWake(anyBoolean());
     }
 
