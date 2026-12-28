@@ -673,7 +673,11 @@ public class SamsungTvHandler extends BaseThingHandler implements RegistryListen
     }
 
     public boolean wakeByKey() {
-        return modeOnWake.wakeByKey();
+        boolean sendKey = modeOnWake.wakeByKey();
+        if (sendKey) {
+            powerCheck.wokenByKey();
+        }
+        return sendKey;
     }
 
     public void clearModeOnWake() {
