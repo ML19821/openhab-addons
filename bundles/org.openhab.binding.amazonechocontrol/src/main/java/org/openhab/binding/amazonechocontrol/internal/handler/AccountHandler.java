@@ -146,6 +146,7 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
     private volatile boolean notificationPollSuspended = false;
 
     private final LinkedBlockingQueue<String> requestedDeviceUpdates = new LinkedBlockingQueue<>();
+    private Set<SmartHomeBaseDevice> queriedSkillDevices = Set.of();
     private @Nullable SmartHomeDeviceStateGroupUpdateCalculator smartHomeDeviceStateGroupUpdateCalculator;
 
     private AccountHandlerConfig handlerConfig = new AccountHandlerConfig();
@@ -1036,7 +1037,7 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
         deviceUpdates.forEach(this::updateSmartHomeState);
     }
 
-    private synchronized void updateSmartHomeState(@Nullable String deviceFilterId) {
+    synchronized void updateSmartHomeState(@Nullable String deviceFilterId) {
         try {
             logger.trace("updateSmartHomeState started with deviceFilterId={}", deviceFilterId);
             if (!connection.isLoggedIn()) {
@@ -1062,7 +1063,11 @@ public class AccountHandler extends BaseBridgeHandler implements PushConnection.
                     devicesToUpdate.addAll(SmartHomeDeviceHandler.getSupportedSmartHomeDevices(baseDevice, allDevices));
                 }
                 smartHomeDeviceStateGroupUpdateCalculator.removeDevicesWithNoUpdate(devicesToUpdate);
-                targetDevices.addAll(devicesToUpdate);
+                targetDevices.addAll(queriedSkillDevices);
+                targetDevices.addAll(devicesToUpdate.stream().filter(device -> !device.isSkillDevice()).toList());
+                queriedSkillDevices = devicesToUpdate.stream().filter(JsonSmartHomeDevice::isSkillDevice)
+                        .collect(Collectors.toSet());
+                connection.requestDeviceQuery(queriedSkillDevices);
                 if (targetDevices.isEmpty()) {
                     return;
                 }

@@ -28,6 +28,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -241,10 +242,48 @@ public class ConnectionSmartHomeStateTest {
         assertThat(sentContents(), hasSize(2));
     }
 
+    @Test
+    public void testADeviceQueryNamesTheEndpointAndPollsItOnce() throws Exception {
+        connection.setSmartHomeEndpointIds(Map.of(ENTITY_ID, ENDPOINT_ID));
+
+        connection.requestDeviceQuery(Set.of(device(null)));
+
+        assertThat(sentContent(), allOf(containsString("requestEndpointQualityOfService"),
+                containsString("ONE_TIME_POLL"), containsString(ENDPOINT_ID)));
+    }
+
+    @Test
+    public void testADeviceQueryStaysWithinTheEndpointsAmazonAcceptsPerRequest() {
+        connection.requestDeviceQuery(devicesWithKnownEndpoints(51));
+
+        assertThat(sentContents(), hasSize(2));
+    }
+
+    @Test
+    public void testAThrottledDeviceQueryStopsTheRemainingOnesWithoutAFailure() {
+        nextStatuses.add(429);
+        nextBodies.add(BLOCKED_PAGE);
+
+        connection.requestDeviceQuery(devicesWithKnownEndpoints(51));
+
+        assertThat(sentContents(), hasSize(1));
+    }
+
+    @Test
+    public void testADeviceWithoutAKnownEndpointIsNotQueried() {
+        connection.requestDeviceQuery(Set.of(device(null)));
+
+        verify(request, never()).send(any(Response.CompleteListener.class));
+    }
+
     private Set<SmartHomeBaseDevice> devicesForTwoGraphQlBatches() {
+        return devicesWithKnownEndpoints(GraphQlSmartHome.ENDPOINTS_PER_REQUEST + 1);
+    }
+
+    private Set<SmartHomeBaseDevice> devicesWithKnownEndpoints(int count) {
         Map<String, String> endpointIdByEntityId = new HashMap<>(Map.of(ENTITY_ID, ENDPOINT_ID));
         Set<SmartHomeBaseDevice> devices = new HashSet<>(Set.of(device(null)));
-        for (int i = 0; i < GraphQlSmartHome.ENDPOINTS_PER_REQUEST; i++) {
+        for (int i = 0; i < count - 1; i++) {
             endpointIdByEntityId.put("entity" + i, "amzn1.alexa.endpoint.entity" + i);
             devices.add(device("appliance" + i, "entity" + i, HandlerPowerController.INTERFACE));
         }
