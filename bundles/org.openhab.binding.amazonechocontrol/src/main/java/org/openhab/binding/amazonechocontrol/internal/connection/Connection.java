@@ -1330,8 +1330,10 @@ public class Connection {
         lock.lock();
         try {
             // a shared request starts once one of its devices is free, so only devices with the same queue share one
-            volumes.values().stream().collect(Collectors.groupingBy(volume -> queuedSequenceNodes(volume.device())))
-                    .values().forEach(this::executeVolumes);
+            synchronized (devices) {
+                volumes.values().stream().collect(Collectors.groupingBy(volume -> queuedSequenceNodes(volume.device())))
+                        .values().forEach(this::executeVolumes);
+            }
         } finally {
             volumes.clear();
             // the timer is done anyway immediately after we unlock
@@ -1440,9 +1442,11 @@ public class Connection {
         queueObject.generation = generation;
         queueObject.deviceSerialNumbers = serialNumbers;
         queueObject.nodeToExecute = nodeToExecute;
-        for (String serialNumber : serialNumbers) {
-            Objects.requireNonNull(this.devices.computeIfAbsent(serialNumber, k -> new LinkedBlockingQueue<>()))
-                    .offer(queueObject);
+        synchronized (devices) {
+            for (String serialNumber : serialNumbers) {
+                Objects.requireNonNull(devices.computeIfAbsent(serialNumber, k -> new LinkedBlockingQueue<>()))
+                        .offer(queueObject);
+            }
         }
         logger.debug("Added {} device(s) {} to queue", queueObject.hashCode(), serialNumbers);
     }
