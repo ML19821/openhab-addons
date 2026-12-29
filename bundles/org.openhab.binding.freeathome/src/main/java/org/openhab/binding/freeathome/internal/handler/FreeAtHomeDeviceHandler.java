@@ -336,6 +336,10 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
                     "Communication error during set command {} - at channel {} - full command {} - Error string {}",
                     device.getDeviceId(), channelUID.getAsString(), command.toFullString(), e.getMessage());
 
+            if (dpg.isSceneStart()) {
+                logger.warn("Scene {} may not have started: {}", device.getDeviceId(), e.getMessage());
+            }
+
             updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, "@text/comm-error.error-in-sysap-com");
         } catch (FreeAtHomeGeneralException e) {
             logger.debug("General error in the binding - during SET command {} - at channel {} - Error string {}",

@@ -47,6 +47,7 @@ import org.openhab.core.i18n.TranslationProvider;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.StopMoveType;
+import org.openhab.core.test.java.JavaTest;
 import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.Channel;
 import org.openhab.core.thing.ChannelUID;
@@ -72,7 +73,7 @@ import com.google.gson.JsonParser;
  * @author Martin Littkovsky - Initial contribution
  */
 @NonNullByDefault
-public class FreeAtHomeDeviceHandlerSceneStartTest {
+public class FreeAtHomeDeviceHandlerSceneStartTest extends JavaTest {
 
     private static final ThingUID BRIDGE_UID = new ThingUID(BRIDGE_TYPE_UID, "bridge");
     private static final ThingUID DEVICE_UID = new ThingUID(DEVICE_TYPE_UID, "scene");
@@ -195,6 +196,20 @@ public class FreeAtHomeDeviceHandlerSceneStartTest {
         verify(callback, atLeastOnce()).statusUpdated(any(), status.capture());
         assertEquals(List.of(ThingStatus.ONLINE, ThingStatus.ONLINE, ThingStatus.OFFLINE, ThingStatus.ONLINE),
                 status.getAllValues().stream().map(ThingStatusInfo::getStatus).toList());
+    }
+
+    @Test
+    public void rejectedStartIsLoggedAsAWarning() throws FreeAtHomeHttpCommunicationException {
+        initializeScene("4800", List.of());
+        when(bridgeHandler.setDatapoint(SCENE_ID, "ch0000", "odp0000", "1"))
+                .thenThrow(new FreeAtHomeHttpCommunicationException(404, "Not Found"));
+        setupInterceptedLogger(FreeAtHomeDeviceHandler.class, LogLevel.WARN);
+
+        handler.handleCommand(SCENE_CHANNEL, OnOffType.ON);
+
+        stopInterceptedLogger(FreeAtHomeDeviceHandler.class);
+        assertLogMessage(FreeAtHomeDeviceHandler.class, LogLevel.WARN,
+                "Scene FFFF48000004 may not have started: Not Found");
     }
 
     @ParameterizedTest

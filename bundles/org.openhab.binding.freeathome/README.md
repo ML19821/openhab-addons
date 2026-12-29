@@ -99,7 +99,7 @@ Send `ON` to its `scene-control` channel to start the scene, as often as needed.
 The channel does not show whether the scene is active, it only reports `OFF`.
 Use a button that always sends `ON`, as in the sitemap example below, because a toggle can send `OFF`.
 An `ON` to a group that contains the item starts the scene too.
-If the SysAP rejects a start, the Thing goes `OFFLINE` until the next command.
+If the SysAP rejects a start, the Binding logs a warning and the Thing goes `OFFLINE` until the next command.
 The local API does not officially support starting a scene, but it works with SysAP version 3.6.2.
 
 ### Sensors and Actuators of free@home Devices as Things in openHAB
