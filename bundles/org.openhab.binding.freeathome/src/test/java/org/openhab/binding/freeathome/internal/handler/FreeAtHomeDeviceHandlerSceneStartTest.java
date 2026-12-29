@@ -230,9 +230,11 @@ public class FreeAtHomeDeviceHandlerSceneStartTest {
     public void readOnlyChannelOfAnExistingSceneTakesCommandsAfterOneUpdate()
             throws FreeAtHomeHttpCommunicationException {
         when(i18nProvider.getText(any(), eq("pid-scene-start-text"), any(), any())).thenReturn("ON starts the scene");
+        when(i18nProvider.getText(any(), eq("pid-scene-control-text"), any(), any())).thenReturn("Recall a scene");
         Channel storedChannel = ChannelBuilder.create(SCENE_CHANNEL, "Switch").withType(READ_ONLY_TYPE)
-                .withLabel("My label").withProperties(Map.of("output", "odp0000", "note", "kept"))
-                .withAutoUpdatePolicy(AutoUpdatePolicy.VETO).build();
+                .withLabel("My label").withDescription("(Old name) Recall a scene")
+                .withProperties(Map.of("output", "odp0000", "note", "kept")).withAutoUpdatePolicy(AutoUpdatePolicy.VETO)
+                .build();
         initializeScene("4800", List.of(storedChannel));
         handler.initializeDevice(handler.currentInitializationGeneration());
 
@@ -257,6 +259,19 @@ public class FreeAtHomeDeviceHandlerSceneStartTest {
 
         assertEquals(AutoUpdatePolicy.VETO, sceneChannel().getAutoUpdatePolicy());
         verify(callback).thingUpdated(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "boolean-ro", "boolean" })
+    public void ownDescriptionOfASceneChannelIsKept(String storedType) throws FreeAtHomeHttpCommunicationException {
+        when(i18nProvider.getText(any(), any(), any(), any())).thenReturn("Text of the binding");
+
+        initializeScene("4800", List.of(ChannelBuilder.create(SCENE_CHANNEL, "Switch")
+                .withType(new ChannelTypeUID("freeathome", storedType)).withDescription("My description").build()));
+
+        assertEquals(COMMAND_TYPE, sceneChannel().getChannelTypeUID());
+        assertEquals(AutoUpdatePolicy.VETO, sceneChannel().getAutoUpdatePolicy());
+        assertEquals("My description", sceneChannel().getDescription());
     }
 
     @Test
