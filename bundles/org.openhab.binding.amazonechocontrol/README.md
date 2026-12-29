@@ -18,6 +18,8 @@ Upgrade notice:
 - The `lowBattery` channel of smart home devices was inverted if Amazon reports a battery state: `ON` for a battery that is `OK`, `OFF` for a low one.
   Since version 5.4.0 it is `ON` for a low battery and for a state the binding does not know, so please adjust rules that inverted the value.
   Devices that only report a battery level were not affected.
+- The `colorTemperatureInKelvin` channel of smart home devices reported its value without a unit, so an Item without the metadata `unit="K"` took 6536 K for 6536 °C, and openHAB showed 6809 K.
+  Since version 5.4.0 the channel reports Kelvin, so please adjust rules that use the number of such an Item, or add the metadata.
 
 ## What this can be used for
 
