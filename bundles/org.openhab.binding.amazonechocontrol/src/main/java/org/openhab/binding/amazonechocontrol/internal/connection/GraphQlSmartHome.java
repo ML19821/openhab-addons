@@ -189,6 +189,11 @@ final class GraphQlSmartHome {
         return true;
     }
 
+    static boolean isDeviceQueryAccepted(@Nullable JsonObject response) {
+        return response != null && arrayAt(response, "errors").isEmpty()
+                && arrayAt(response, "data", "requestEndpointQualityOfService", "errors").isEmpty();
+    }
+
     private static @Nullable JsonObject phoenixState(JsonElement feature, JsonElement property) {
         if (!(feature instanceof JsonObject featureObject) || !(property instanceof JsonObject propertyObject)
                 || !(propertyObject.get("__typename") instanceof JsonPrimitive type)) {

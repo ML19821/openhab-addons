@@ -736,24 +736,21 @@ public class Connection {
         smartHomeEndpointIdByEntityId = Map.copyOf(endpointIdByEntityId);
     }
 
-    /**
-     * Makes Amazon query the devices, because it answers state requests from a cache that can be days old. Most devices
-     * need a few seconds to answer.
-     */
+    /** Makes Amazon query the devices, because it answers state requests from a cache that can be days old. */
     public void requestDeviceQuery(Set<SmartHomeBaseDevice> devices) {
         List<String> endpointIds = List.copyOf(graphQlEndpointsOf(devices).keySet());
         for (int from = 0; from < endpointIds.size(); from += GraphQlSmartHome.DEVICE_QUERIES_PER_REQUEST) {
             List<String> batch = endpointIds.subList(from,
                     Math.min(endpointIds.size(), from + GraphQlSmartHome.DEVICE_QUERIES_PER_REQUEST));
-            try {
-                JsonObject response = requestBuilder.post(getAlexaServer() + GraphQlSmartHome.PATH)
-                        .withContent(GraphQlSmartHome.deviceQueryRequest(batch)).retry(false)
-                        .syncSend(JsonObject.class);
-                logger.debug("Asked Amazon to query {} devices: {}", batch.size(), response);
-            } catch (ConnectionException e) {
-                logger.debug("Asking Amazon to query {} devices failed", batch.size(), e);
-                return;
-            }
+            requestBuilder.post(getAlexaServer() + GraphQlSmartHome.PATH)
+                    .withContent(GraphQlSmartHome.deviceQueryRequest(batch)).retry(false).send(JsonObject.class)
+                    .whenComplete((response, e) -> {
+                        if (GraphQlSmartHome.isDeviceQueryAccepted(response)) {
+                            logger.debug("Amazon queries {} devices", batch.size());
+                        } else {
+                            logger.debug("Amazon refused to query {} devices", batch.size());
+                        }
+                    });
         }
     }
 

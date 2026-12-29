@@ -22,13 +22,16 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Answers.RETURNS_SELF;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -71,6 +74,7 @@ import org.openhab.binding.amazonechocontrol.internal.smarthome.HandlerPowerCont
 
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
 
 /**
  * The {@link ConnectionSmartHomeStateTest} contains tests for the smart home state request and the answer to it
@@ -244,9 +248,7 @@ public class ConnectionSmartHomeStateTest {
 
     @Test
     public void testADeviceQueryNamesTheEndpointAndPollsItOnce() throws Exception {
-        connection.setSmartHomeEndpointIds(Map.of(ENTITY_ID, ENDPOINT_ID));
-
-        connection.requestDeviceQuery(Set.of(device(null)));
+        connection.requestDeviceQuery(Set.of(deviceWithKnownEndpoint()));
 
         assertThat(sentContent(), allOf(containsString("requestEndpointQualityOfService"),
                 containsString("ONE_TIME_POLL"), containsString(ENDPOINT_ID)));
@@ -256,20 +258,41 @@ public class ConnectionSmartHomeStateTest {
     public void testADeviceQueryStaysWithinTheEndpointsAmazonAcceptsPerRequest() {
         connection.requestDeviceQuery(devicesWithKnownEndpoints(51));
 
-        assertThat(sentContents(), hasSize(2));
+        List<Integer> endpointsPerRequest = sentContents().stream()
+                .map(content -> content.split("amzn1.alexa.endpoint.").length - 1).toList();
+        assertThat(endpointsPerRequest, contains(50, 1));
     }
 
     @Test
-    public void testAThrottledDeviceQueryStopsTheRemainingOnesWithoutAFailure() {
-        nextStatuses.add(429);
-        nextBodies.add(BLOCKED_PAGE);
+    @SuppressWarnings("null")
+    public void testADeviceQueryDoesNotWaitForTheAnswer() {
+        doNothing().when(request).send(any(Response.CompleteListener.class));
 
         connection.requestDeviceQuery(devicesWithKnownEndpoints(51));
 
-        assertThat(sentContents(), hasSize(1));
+        verify(request, times(2)).send(any(Response.CompleteListener.class));
     }
 
     @Test
+    public void testARejectedDeviceQueryIsNoFailure() {
+        nextStatuses.add(429);
+        nextBodies.add(BLOCKED_PAGE);
+
+        assertDoesNotThrow(() -> connection.requestDeviceQuery(Set.of(deviceWithKnownEndpoint())));
+    }
+
+    @Test
+    public void testADeviceQueryWithErrorsInTheAnswerIsNotAccepted() {
+        assertThat(GraphQlSmartHome.isDeviceQueryAccepted(
+                json("{\"data\":{\"requestEndpointQualityOfService\":" + "{\"errors\":null}}}")), is(true));
+        assertThat(GraphQlSmartHome.isDeviceQueryAccepted(
+                json("{\"data\":{\"requestEndpointQualityOfService\":" + "{\"errors\":[{\"message\":\"refused\"}]}}}")),
+                is(false));
+        assertThat(GraphQlSmartHome.isDeviceQueryAccepted(json("{\"errors\":[{\"message\":\"refused\"}]}")), is(false));
+    }
+
+    @Test
+    @SuppressWarnings("null")
     public void testADeviceWithoutAKnownEndpointIsNotQueried() {
         connection.requestDeviceQuery(Set.of(device(null)));
 
@@ -278,6 +301,15 @@ public class ConnectionSmartHomeStateTest {
 
     private Set<SmartHomeBaseDevice> devicesForTwoGraphQlBatches() {
         return devicesWithKnownEndpoints(GraphQlSmartHome.ENDPOINTS_PER_REQUEST + 1);
+    }
+
+    private static @Nullable JsonObject json(String content) {
+        return new Gson().fromJson(content, JsonObject.class);
+    }
+
+    private SmartHomeBaseDevice deviceWithKnownEndpoint() {
+        connection.setSmartHomeEndpointIds(Map.of(ENTITY_ID, ENDPOINT_ID));
+        return device(null);
     }
 
     private Set<SmartHomeBaseDevice> devicesWithKnownEndpoints(int count) {

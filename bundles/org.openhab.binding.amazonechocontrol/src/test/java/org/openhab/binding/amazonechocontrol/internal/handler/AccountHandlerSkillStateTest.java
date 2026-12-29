@@ -17,6 +17,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -34,6 +35,7 @@ import org.eclipse.jetty.http2.client.HTTP2Client;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.openhab.binding.amazonechocontrol.internal.AmazonEchoControlCommandDescriptionProvider;
 import org.openhab.binding.amazonechocontrol.internal.ConnectionException;
 import org.openhab.binding.amazonechocontrol.internal.connection.Connection;
@@ -46,6 +48,7 @@ import org.openhab.binding.amazonechocontrol.internal.util.HttpRequestBuilder;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.storage.Storage;
 import org.openhab.core.thing.Bridge;
+import org.openhab.core.thing.Thing;
 import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.ThingHandlerCallback;
 
@@ -57,12 +60,14 @@ import com.google.gson.Gson;
  *
  * @author Martin Littkovsky - Initial contribution
  */
+@SuppressWarnings("null")
 @NonNullByDefault
 public class AccountHandlerSkillStateTest {
     private final JsonSmartHomeDevice skillDevice = device("skillDevice", "SKILL");
     private final JsonSmartHomeDevice directDevice = device("directDevice", "AAA");
     private final Connection connection = mock(Connection.class);
     private @NonNullByDefault({}) AccountHandler accountHandler;
+    private @NonNullByDefault({}) SmartHomeDeviceHandler skillDeviceHandler;
 
     @BeforeEach
     public void setUp() throws ConnectionException {
@@ -85,7 +90,7 @@ public class AccountHandlerSkillStateTest {
         when(connection.isLoggedIn()).thenReturn(true);
         accountHandler.setConnection(connection);
 
-        addThingFor(skillDevice);
+        skillDeviceHandler = addThingFor(skillDevice);
         addThingFor(directDevice);
         accountHandler.updateSmartHomeDeviceList(true);
         clearInvocations(connection);
@@ -100,19 +105,24 @@ public class AccountHandlerSkillStateTest {
     public void testASkillDeviceIsQueriedInOneRoundAndReadInTheNext() throws ConnectionException {
         accountHandler.updateSmartHomeState(null);
 
-        verify(connection).requestDeviceQuery(Set.of(skillDevice));
-        verify(connection, never()).getSmartHomeDeviceStatesJson(Set.of(skillDevice));
+        InOrder order = inOrder(connection);
+        order.verify(connection).requestDeviceQuery(Set.of(skillDevice));
+        order.verify(connection).getSmartHomeDeviceStatesJson(Set.of(directDevice));
 
         accountHandler.updateSmartHomeState(null);
 
-        verify(connection).getSmartHomeDeviceStatesJson(Set.of(skillDevice));
+        order.verify(connection).getSmartHomeDeviceStatesJson(Set.of(skillDevice));
     }
 
     @Test
-    public void testADirectDeviceIsReadAtOnceWithoutAQuery() throws ConnectionException {
+    public void testAQueriedDeviceWithoutAThingIsNotRead() throws ConnectionException {
+        accountHandler.updateSmartHomeState(null);
+        accountHandler.childHandlerDisposed(skillDeviceHandler, mock(Thing.class));
+        clearInvocations(connection);
+
         accountHandler.updateSmartHomeState(null);
 
-        verify(connection).getSmartHomeDeviceStatesJson(Set.of(directDevice));
+        verify(connection, never()).getSmartHomeDeviceStatesJson(any());
     }
 
     @Test
@@ -127,10 +137,11 @@ public class AccountHandlerSkillStateTest {
         verify(connection, never()).requestDeviceQuery(Set.of(skillDevice));
     }
 
-    private void addThingFor(JsonSmartHomeDevice device) {
+    private SmartHomeDeviceHandler addThingFor(JsonSmartHomeDevice device) {
         SmartHomeDeviceHandler handler = mock(SmartHomeDeviceHandler.class);
         when(handler.getId()).thenReturn(Objects.requireNonNull(device.applianceId));
         accountHandler.addSmartHomeDeviceHandler(handler);
+        return handler;
     }
 
     private static JsonSmartHomeDevice device(String applianceId, String driverNamespace) {
