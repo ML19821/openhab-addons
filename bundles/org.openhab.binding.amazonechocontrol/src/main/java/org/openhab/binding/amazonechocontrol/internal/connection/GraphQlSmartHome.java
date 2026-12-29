@@ -189,8 +189,8 @@ final class GraphQlSmartHome {
         return true;
     }
 
-    static boolean isDeviceQueryAccepted(@Nullable JsonObject response) {
-        return response != null && arrayAt(response, "errors").isEmpty()
+    static boolean isDeviceQueryAccepted(JsonObject response) {
+        return arrayAt(response, "errors").isEmpty()
                 && arrayAt(response, "data", "requestEndpointQualityOfService", "errors").isEmpty();
     }
 

@@ -75,6 +75,7 @@ import org.openhab.binding.amazonechocontrol.internal.smarthome.HandlerPowerCont
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 /**
  * The {@link ConnectionSmartHomeStateTest} contains tests for the smart home state request and the answer to it
@@ -274,7 +275,7 @@ public class ConnectionSmartHomeStateTest {
     }
 
     @Test
-    public void testARejectedDeviceQueryIsNoFailure() {
+    public void testAFailedDeviceQueryDoesNotThrow() {
         nextStatuses.add(429);
         nextBodies.add(BLOCKED_PAGE);
 
@@ -284,9 +285,9 @@ public class ConnectionSmartHomeStateTest {
     @Test
     public void testADeviceQueryWithErrorsInTheAnswerIsNotAccepted() {
         assertThat(GraphQlSmartHome.isDeviceQueryAccepted(
-                json("{\"data\":{\"requestEndpointQualityOfService\":" + "{\"errors\":null}}}")), is(true));
+                json("{\"data\":{\"requestEndpointQualityOfService\":{\"errors\":null}}}")), is(true));
         assertThat(GraphQlSmartHome.isDeviceQueryAccepted(
-                json("{\"data\":{\"requestEndpointQualityOfService\":" + "{\"errors\":[{\"message\":\"refused\"}]}}}")),
+                json("{\"data\":{\"requestEndpointQualityOfService\":{\"errors\":[{\"message\":\"refused\"}]}}}")),
                 is(false));
         assertThat(GraphQlSmartHome.isDeviceQueryAccepted(json("{\"errors\":[{\"message\":\"refused\"}]}")), is(false));
     }
@@ -303,8 +304,8 @@ public class ConnectionSmartHomeStateTest {
         return devicesWithKnownEndpoints(GraphQlSmartHome.ENDPOINTS_PER_REQUEST + 1);
     }
 
-    private static @Nullable JsonObject json(String content) {
-        return new Gson().fromJson(content, JsonObject.class);
+    private static JsonObject json(String content) {
+        return JsonParser.parseString(content).getAsJsonObject();
     }
 
     private SmartHomeBaseDevice deviceWithKnownEndpoint() {

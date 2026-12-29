@@ -745,7 +745,9 @@ public class Connection {
             requestBuilder.post(getAlexaServer() + GraphQlSmartHome.PATH)
                     .withContent(GraphQlSmartHome.deviceQueryRequest(batch)).retry(false).send(JsonObject.class)
                     .whenComplete((response, e) -> {
-                        if (GraphQlSmartHome.isDeviceQueryAccepted(response)) {
+                        if (response == null) {
+                            logger.debug("Querying {} devices failed", batch.size(), e);
+                        } else if (GraphQlSmartHome.isDeviceQueryAccepted(response)) {
                             logger.debug("Amazon queries {} devices", batch.size());
                         } else {
                             logger.debug("Amazon refused to query {} devices", batch.size());
