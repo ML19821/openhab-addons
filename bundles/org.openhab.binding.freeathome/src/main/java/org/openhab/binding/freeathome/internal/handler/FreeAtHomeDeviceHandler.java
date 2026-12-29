@@ -730,9 +730,15 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
                 || channel.getAutoUpdatePolicy() != AutoUpdatePolicy.VETO)) {
             Map<String, String> properties = new HashMap<>(channel.getProperties());
             properties.putAll(channelProperties(dpg));
+
+            String oldText = i18nProvider.getText(bundle, "pid-scene-control-text", "-", locale);
+            String description = channel.getDescription();
+            if (description == null || (oldText != null && description.endsWith(oldText))) {
+                description = channelDescription(deviceChannel, dpg);
+            }
+
             Channel replacement = ChannelBuilder.create(channel).withType(channelTypeUID).withProperties(properties)
-                    .withDescription(channelDescription(deviceChannel, dpg)).withAutoUpdatePolicy(AutoUpdatePolicy.VETO)
-                    .build();
+                    .withDescription(description).withAutoUpdatePolicy(AutoUpdatePolicy.VETO).build();
 
             updateThing(editThing().withoutChannel(channelUID).withChannel(replacement).build());
         }
