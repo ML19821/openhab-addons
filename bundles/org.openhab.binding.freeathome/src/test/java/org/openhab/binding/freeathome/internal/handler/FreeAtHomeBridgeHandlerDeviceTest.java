@@ -136,7 +136,7 @@ public class FreeAtHomeBridgeHandlerDeviceTest {
         FreeAtHomeHttpCommunicationException failure = assertThrows(FreeAtHomeHttpCommunicationException.class,
                 () -> valueRequest.sendTo(bridgeHandler));
 
-        assertFalse(failure.hasHttpStatus());
+        assertTrue(failure.isTemporary());
         verify(request).idleTimeout(15, TimeUnit.SECONDS);
         verify(request).timeout(60, TimeUnit.SECONDS);
         verify(callback, never()).statusUpdated(any(), any());
@@ -175,7 +175,7 @@ public class FreeAtHomeBridgeHandlerDeviceTest {
         FreeAtHomeHttpCommunicationException failure = assertThrows(FreeAtHomeHttpCommunicationException.class,
                 () -> bridgeHandler.getDatapoint(DEVICE_ID, "ch0000", "odp0000"));
 
-        assertTrue(failure.hasHttpStatus());
+        assertFalse(failure.isTemporary());
         verify(callback, never()).statusUpdated(any(), any());
     }
 

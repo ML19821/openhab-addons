@@ -295,10 +295,9 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = { HttpStatus.OK_200, HttpStatus.NOT_FOUND_404, HttpStatus.SERVICE_UNAVAILABLE_503 })
+    @ValueSource(ints = { HttpStatus.OK_200, HttpStatus.NOT_FOUND_404 })
     @SuppressWarnings("null")
-    public void valueThatIsAnsweredWithAnErrorIsNotReadAgain(int httpStatus)
-            throws FreeAtHomeHttpCommunicationException {
+    public void valueIsNotReadAgainAfterAPermanentError(int httpStatus) throws FreeAtHomeHttpCommunicationException {
         describeASwitchWithTwoLinkedChannels();
         when(bridgeHandler.getDatapoint(eq(DEVICE_ID), any(), any())).thenReturn("1")
                 .thenThrow(new FreeAtHomeHttpCommunicationException(httpStatus, "No value"));
@@ -307,8 +306,59 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
         runSubmittedJob();
 
         verify(callback).stateUpdated(FIRST_SWITCH, OnOffType.ON);
-        assertEquals(0, retries.size(), "Only an unanswered value is read again");
+        assertEquals(0, retries.size(), "Asking again would not help");
         assertEquals(ThingStatus.ONLINE, lastStatus());
+    }
+
+    @Test
+    @SuppressWarnings("null")
+    public void valueIsReadAgainAfterATemporaryError() throws FreeAtHomeHttpCommunicationException {
+        describeLinkedSwitches("TP", FIRST_SWITCH);
+        when(bridgeHandler.getDatapoint(eq(DEVICE_ID), any(), any()))
+                .thenThrow(new FreeAtHomeHttpCommunicationException(HttpStatus.SERVICE_UNAVAILABLE_503, "Busy"))
+                .thenReturn("1");
+
+        handler.initialize();
+        runSubmittedJob();
+        runRetry(1);
+
+        verify(callback).stateUpdated(FIRST_SWITCH, OnOffType.ON);
+        assertEquals(1, retries.size(), "An answered value must not be read again");
+        assertEquals(ThingStatus.ONLINE, lastStatus());
+    }
+
+    @Test
+    @SuppressWarnings("null")
+    public void failureFromBeforeANewReadingCausesNoFurtherReading() throws FreeAtHomeHttpCommunicationException {
+        readTheDeviceWithValue("0", "TP");
+        when(bridgeHandler.setDatapoint(eq(DEVICE_ID), any(), any(), any())).thenAnswer(invocation -> {
+            handler.initialize();
+            submittedJobs.getLast().run();
+            throw UNANSWERED;
+        });
+
+        handler.handleCommand(FIRST_SWITCH, OnOffType.ON);
+
+        assertEquals(0, retries.size(), "The new reading already has the value");
+    }
+
+    @Test
+    @SuppressWarnings("null")
+    public void readingAgainWhileTheDeviceIsDisposedReportsNoError() throws FreeAtHomeHttpCommunicationException {
+        describeLinkedSwitches("TP", FIRST_SWITCH);
+        when(bridgeHandler.getDatapoint(eq(DEVICE_ID), any(), any())).thenThrow(UNANSWERED);
+        handler.initialize();
+        runSubmittedJob();
+        clearInvocations(callback, bridgeHandler);
+
+        when(callback.isChannelLinked(any())).thenAnswer(invocation -> {
+            handler.dispose();
+            return true;
+        });
+        runRetry(1);
+
+        verify(callback, never()).statusUpdated(any(), any());
+        verify(bridgeHandler, never()).getDatapoint(any(), any(), any());
     }
 
     @ParameterizedTest

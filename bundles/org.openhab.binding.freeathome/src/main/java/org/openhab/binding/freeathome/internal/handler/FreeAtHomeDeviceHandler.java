@@ -167,9 +167,9 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
         }
     }
 
-    private void scheduleReadRetry(ChannelUID channelUID) {
+    private void scheduleReadRetry(long generation, ChannelUID channelUID) {
         synchronized (initializeLock) {
-            if (deviceRead && !disposed && !readRetries.containsKey(channelUID)) {
+            if (deviceRead && isCurrentRun(generation) && !readRetries.containsKey(channelUID)) {
                 readRetries.put(channelUID, initializeScheduler.schedule(() -> readAgain(channelUID),
                         READ_RETRY_DELAY_SECONDS, TimeUnit.SECONDS));
             }
@@ -182,8 +182,14 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
                 return;
             }
         }
-        if (isLinked(channelUID)) {
-            handleCommand(channelUID, RefreshType.REFRESH);
+        if (!isLinked(channelUID)) {
+            return;
+        }
+        FreeAtHomeDatapointGroup dpg = mapChannelUID.get(channelUID);
+        Bridge bridge = getBridge();
+
+        if (dpg != null && bridge != null && bridge.getHandler() instanceof FreeAtHomeBridgeHandler bridgeHandler) {
+            handleRefreshCommand(bridgeHandler, dpg, channelUID);
         }
     }
 
@@ -342,8 +348,8 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             logger.debug("Communication error during refresh command {} - at channel {} - Error string {}",
                     device.getDeviceId(), channelUID.getAsString(), e.getMessage());
 
-            if (!e.hasHttpStatus()) {
-                scheduleReadRetry(channelUID);
+            if (e.isTemporary()) {
+                scheduleReadRetry(generation, channelUID);
             }
         } catch (FreeAtHomeGeneralException e) {
             logger.debug("General error in the binding - during REFRESH command {} - at channel {} - Error string {}",
@@ -409,7 +415,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
 
             // The value of a virtual device comes from openHAB, free@home still has the previous one
             if (!isThingHandlesVirtualDevice()) {
-                scheduleReadRetry(channelUID);
+                scheduleReadRetry(generation, channelUID);
             }
         } catch (FreeAtHomeGeneralException e) {
             logger.debug("General error in the binding - during SET command {} - at channel {} - Error string {}",

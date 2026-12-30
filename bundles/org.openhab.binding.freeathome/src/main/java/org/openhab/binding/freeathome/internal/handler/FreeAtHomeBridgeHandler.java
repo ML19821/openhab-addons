@@ -362,9 +362,13 @@ public class FreeAtHomeBridgeHandler extends BaseBridgeHandler {
             ContentResponse response = send(req);
 
             if (response.getStatus() != HttpStatus.OK_200) {
-                logger.warn("HTTP request failed in getDatapoint with status [{}] and reason [{}]",
+                FreeAtHomeHttpCommunicationException failure = new FreeAtHomeHttpCommunicationException(
                         response.getStatus(), response.getReason());
-                throw new FreeAtHomeHttpCommunicationException(response.getStatus(), response.getReason());
+                if (!failure.isTemporary()) {
+                    logger.warn("HTTP request failed in getDatapoint with status [{}] and reason [{}]",
+                            response.getStatus(), response.getReason());
+                }
+                throw failure;
             }
 
             String deviceString = response.getContentAsString();
