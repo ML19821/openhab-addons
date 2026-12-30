@@ -21,6 +21,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -116,7 +117,10 @@ public class FreeAtHomeDeviceHandlerUnresponsiveTest {
         handler.setCallback(callback);
 
         eventSource = new FreeAtHomeBridgeHandler(bridge, mock(HttpClient.class));
-        eventSource.registerDeviceStateListener(DEVICE_ID, handler);
+        doAnswer(invocation -> {
+            eventSource.registerDeviceStateListener(invocation.getArgument(0), invocation.getArgument(1));
+            return null;
+        }).when(bridgeHandler).registerDeviceStateListener(any(), any());
     }
 
     @AfterEach
@@ -131,6 +135,16 @@ public class FreeAtHomeDeviceHandlerUnresponsiveTest {
     private void initialize(String interfaceType, boolean unresponsive) throws FreeAtHomeHttpCommunicationException {
         describeDevice(interfaceType, unresponsive);
         handler.initializeDevice(handler.currentInitializationGeneration());
+    }
+
+    private void initializeInTheBackground(boolean unresponsive) throws FreeAtHomeHttpCommunicationException {
+        describeDevice("RF", unresponsive);
+        handler.initialize();
+        awaitTheEndOfTheRead();
+    }
+
+    private void awaitTheEndOfTheRead() {
+        verify(callback, timeout(TIMEOUT_MS)).stateUpdated(SWITCH_CHANNEL, OnOffType.ON);
     }
 
     private void describeDevice(String interfaceType, boolean unresponsive)
@@ -238,7 +252,7 @@ public class FreeAtHomeDeviceHandlerUnresponsiveTest {
 
     @Test
     public void eventsDoNotReplaceTheStatusWhileTheBridgeIsOffline() throws FreeAtHomeHttpCommunicationException {
-        initialize(true);
+        initializeInTheBackground(true);
         changeBridgeStatus(ThingStatus.OFFLINE);
         clearInvocations(callback);
 
@@ -253,15 +267,16 @@ public class FreeAtHomeDeviceHandlerUnresponsiveTest {
 
     @Test
     public void removedDeviceDoesNotGoOnline() throws FreeAtHomeHttpCommunicationException {
-        initialize(true);
+        initializeInTheBackground(true);
         eventSource.markDeviceRemovedOnWebsocketFeedback("""
                 { "00000000-0000-0000-0000-000000000000": { "devicesRemoved": [ "%s" ] } }
                 """.formatted(DEVICE_ID));
         verify(callback).statusUpdated(thing, GONE);
+        clearInvocations(callback);
 
         receiveDeviceUpdate("\"unresponsive\": false");
 
-        verify(callback, never()).statusUpdated(thing, ONLINE);
+        verifyNoInteractions(callback);
     }
 
     @Test
@@ -273,7 +288,8 @@ public class FreeAtHomeDeviceHandlerUnresponsiveTest {
 
         handler.onDeviceAdded();
 
-        verify(callback, timeout(TIMEOUT_MS).atLeastOnce()).statusUpdated(thing, UNRESPONSIVE);
+        awaitTheEndOfTheRead();
+        verify(callback, atLeastOnce()).statusUpdated(thing, UNRESPONSIVE);
         verify(callback, never()).statusUpdated(thing, ONLINE);
     }
 
@@ -293,6 +309,18 @@ public class FreeAtHomeDeviceHandlerUnresponsiveTest {
     }
 
     @Test
+    public void eventDuringTheFirstReadStartsANewRead() throws FreeAtHomeHttpCommunicationException {
+        when(bridgeHandler.getDatapoint(DEVICE_ID, "ch0000", "odp0000")).thenReturn("1");
+        outdateTheAnswer(() -> receiveDeviceUpdate("\"unresponsive\": false"));
+
+        handler.initialize();
+
+        awaitTheEndOfTheRead();
+        verify(callback, atLeastOnce()).statusUpdated(thing, ONLINE);
+        verify(callback, never()).statusUpdated(thing, UNRESPONSIVE);
+    }
+
+    @Test
     public void eventDuringALaterReadStartsANewRead() throws FreeAtHomeHttpCommunicationException {
         initialize(true);
         clearInvocations(callback);
@@ -300,7 +328,8 @@ public class FreeAtHomeDeviceHandlerUnresponsiveTest {
 
         handler.initialize();
 
-        verify(callback, timeout(TIMEOUT_MS).atLeastOnce()).statusUpdated(thing, ONLINE);
+        awaitTheEndOfTheRead();
+        verify(callback, atLeastOnce()).statusUpdated(thing, ONLINE);
         verify(callback, never()).statusUpdated(thing, UNRESPONSIVE);
     }
 
@@ -315,7 +344,8 @@ public class FreeAtHomeDeviceHandlerUnresponsiveTest {
 
         handler.initialize();
 
-        verify(bridgeHandler, timeout(TIMEOUT_MS).times(3)).getFreeatHomeDeviceDescription(DEVICE_ID);
+        awaitTheEndOfTheRead();
+        verify(bridgeHandler, times(3)).getFreeatHomeDeviceDescription(DEVICE_ID);
         verify(callback, never()).statusUpdated(thing, UNRESPONSIVE);
     }
 
@@ -331,7 +361,8 @@ public class FreeAtHomeDeviceHandlerUnresponsiveTest {
 
         handler.initializeDevice(handler.currentInitializationGeneration());
 
-        verify(callback, timeout(TIMEOUT_MS).atLeastOnce()).statusUpdated(thing, ONLINE);
+        awaitTheEndOfTheRead();
+        verify(callback, atLeastOnce()).statusUpdated(thing, ONLINE);
         verify(callback, never()).statusUpdated(thing, UNRESPONSIVE);
     }
 
