@@ -19,6 +19,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -199,14 +200,13 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
 
         verifyStatus(1, ThingStatus.ONLINE, ThingStatusDetail.NONE);
         verifyStatus(1, ThingStatus.UNKNOWN, ThingStatusDetail.NONE);
-        verify(bridgeHandler).registerDeviceStateListener(DEVICE_ID, handler);
+        verify(bridgeHandler, atLeastOnce()).registerDeviceStateListener(DEVICE_ID, handler);
         assertEquals(2, retries.size(), "An initialized device must not be read again");
         verifyNoInteractions(sharedPool);
     }
 
     @ParameterizedTest
     @MethodSource("eventsThatOutdateARetry")
-    @SuppressWarnings("null")
     public void outdatedRetryLeavesTheDeviceAlone(Consumer<FreeAtHomeDeviceHandler> event)
             throws FreeAtHomeHttpCommunicationException {
         failToDescribeTheDevice(1);
@@ -218,12 +218,23 @@ public class FreeAtHomeDeviceHandlerInitializationTest {
         runRetry(1);
 
         verifyStatus(0, ThingStatus.ONLINE, ThingStatusDetail.NONE);
-        verify(bridgeHandler, never()).registerDeviceStateListener(any(), any());
+        verify(bridgeHandler, times(1)).registerDeviceStateListener(DEVICE_ID, handler);
     }
 
     static List<Consumer<FreeAtHomeDeviceHandler>> eventsThatOutdateARetry() {
         return List.of(FreeAtHomeDeviceHandler::dispose, FreeAtHomeDeviceHandler::onDeviceRemoved, handler -> handler
                 .bridgeStatusChanged(new ThingStatusInfo(ThingStatus.OFFLINE, ThingStatusDetail.NONE, null)));
+    }
+
+    @Test
+    public void disposalAfterAFailedReadUnregistersTheDevice() throws FreeAtHomeHttpCommunicationException {
+        failToDescribeTheDevice(1);
+        handler.initialize();
+        runSubmittedJob();
+
+        handler.dispose();
+
+        verify(bridgeHandler).unregisterDeviceStateListener(DEVICE_ID, handler);
     }
 
     @Test
