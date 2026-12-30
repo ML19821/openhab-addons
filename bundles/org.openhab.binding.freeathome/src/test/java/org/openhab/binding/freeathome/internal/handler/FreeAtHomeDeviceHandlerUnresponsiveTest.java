@@ -117,7 +117,10 @@ public class FreeAtHomeDeviceHandlerUnresponsiveTest {
         handler.setCallback(callback);
 
         eventSource = new FreeAtHomeBridgeHandler(bridge, mock(HttpClient.class));
-        eventSource.registerDeviceStateListener(DEVICE_ID, handler);
+        doAnswer(invocation -> {
+            eventSource.registerDeviceStateListener(invocation.getArgument(0), invocation.getArgument(1));
+            return null;
+        }).when(bridgeHandler).registerDeviceStateListener(any(), any());
     }
 
     @AfterEach
@@ -302,6 +305,18 @@ public class FreeAtHomeDeviceHandlerUnresponsiveTest {
         handler.handleCommand(SWITCH_CHANNEL, OnOffType.OFF);
 
         verify(bridgeHandler).setDatapoint(DEVICE_ID, "ch0000", "idp0000", "0");
+        verify(callback, never()).statusUpdated(thing, UNRESPONSIVE);
+    }
+
+    @Test
+    public void eventDuringTheFirstReadStartsANewRead() throws FreeAtHomeHttpCommunicationException {
+        when(bridgeHandler.getDatapoint(DEVICE_ID, "ch0000", "odp0000")).thenReturn("1");
+        outdateTheAnswer(() -> receiveDeviceUpdate("\"unresponsive\": false"));
+
+        handler.initialize();
+
+        awaitTheEndOfTheRead();
+        verify(callback, atLeastOnce()).statusUpdated(thing, ONLINE);
         verify(callback, never()).statusUpdated(thing, UNRESPONSIVE);
     }
 
