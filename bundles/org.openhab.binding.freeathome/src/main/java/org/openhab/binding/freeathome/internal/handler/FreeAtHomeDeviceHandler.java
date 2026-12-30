@@ -240,6 +240,13 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             return;
         }
 
+        synchronized (initializeLock) {
+            if (!isCurrentRun(generation)) {
+                return;
+            }
+            bridgeHandler.registerDeviceStateListener(locDeviceId, this);
+        }
+
         try {
             FreeAtHomeDeviceDescription description = bridgeHandler.getFreeatHomeDeviceDescription(locDeviceId);
 
@@ -250,7 +257,6 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
                 device = description;
                 updateChannels();
                 addSceneChannels();
-                bridgeHandler.registerDeviceStateListener(description.getDeviceId(), this);
                 unresponsive = description.isUnresponsive();
                 deviceRead = true;
                 updateReachableStatus();
@@ -294,7 +300,7 @@ public class FreeAtHomeDeviceHandler extends BaseThingHandler implements FreeAtH
             disposed = true;
 
             cancelJobs();
-            registeredDeviceId = device.getDeviceId();
+            registeredDeviceId = getConfigAs(FreeAtHomeDeviceHandlerConfiguration.class).deviceId;
         }
 
         Bridge bridge = this.getBridge();
