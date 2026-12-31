@@ -29,6 +29,7 @@ import org.openhab.binding.amazonechocontrol.internal.handler.SmartHomeDeviceHan
 import org.openhab.binding.amazonechocontrol.internal.smarthome.InterfaceHandler.UpdateChannelResult;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.test.java.JavaTest;
+import org.openhab.core.types.UnDefType;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -60,7 +61,9 @@ class HandlerEndpointHealthTest extends JavaTest {
             "{health: {state: OK}, levelPercentage: 5} | OFF", //
             "{health: {state: WARNING}, levelPercentage: 80} | ON", //
             "{health: {state: CRITICAL}} | ON", //
-            "{health: {state: SOMETHING_NEW}} | ON", //
+            "{health: {state: UNKNOWN}, levelPercentage: 80} | OFF", //
+            "{health: {state: UNKNOWN}, levelPercentage: 5} | ON", //
+            "{health: {state: SOMETHING_NEW}, levelPercentage: 80} | OFF", //
             "{levelPercentage: 80} | OFF", //
             "{levelPercentage: 5} | ON" })
     @SuppressWarnings("null")
@@ -71,7 +74,16 @@ class HandlerEndpointHealthTest extends JavaTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = { "OK", "WARNING", "CRITICAL" })
+    @ValueSource(strings = { "UNKNOWN", "SOMETHING_NEW" })
+    @SuppressWarnings("null")
+    void lowBatteryIsUndefinedWithoutKnownStateAndLevel(String state) {
+        reportBattery("{health: {state: " + state + "}}");
+
+        verify(deviceHandler).updateState("lowBattery", UnDefType.UNDEF);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = { "OK", "WARNING", "CRITICAL", "UNKNOWN" })
     void aKnownBatteryStateIsNotLogged(String state) {
         reportBattery("{health: {state: " + state + "}}");
 
@@ -84,7 +96,7 @@ class HandlerEndpointHealthTest extends JavaTest {
 
         reportBattery("{health: {state: SOMETHING_NEW}}");
         assertLogMessage(HandlerEndpointHealth.class, LogLevel.WARN,
-                "Unknown battery state SOMETHING_NEW of device sensor, treating it as low");
+                "Ignoring unknown battery state SOMETHING_NEW of device sensor");
 
         releaseLogger();
         interceptLogger();
