@@ -12,9 +12,11 @@
  */
 package org.openhab.binding.amazonechocontrol.internal.smarthome;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 import java.util.List;
 import java.util.Map;
@@ -74,6 +76,47 @@ class IncreaseDecreaseCommandTest {
                 List.of(capabilityWith(property)), property, command));
 
         verify(connection).smartHomeCommand("entity-1", action, Map.of(property, expected));
+    }
+
+    static Stream<Arguments> twoSteps() {
+        return Stream.of(twoSteps(HandlerBrightnessController::new, "brightness", "setBrightness", 0.52f),
+                twoSteps(HandlerPowerLevelController::new, "powerLevel", "setPowerLevel", 0.52f),
+                twoSteps(HandlerPercentageController::new, "percentage", "setPercentage", 52));
+    }
+
+    private static Arguments twoSteps(Function<SmartHomeDeviceHandler, InterfaceHandler> handler, String property,
+            String action, Number twoUp) {
+        return Arguments.of(handler, property, action, twoUp);
+    }
+
+    @ParameterizedTest
+    @MethodSource("twoSteps")
+    @SuppressWarnings("null")
+    void secondStepStartsAtTheFirst(Function<SmartHomeDeviceHandler, InterfaceHandler> creator, String property,
+            String action, Number expected) throws Exception {
+        Connection connection = mock(Connection.class);
+        InterfaceHandler handler = creator.apply(mock(SmartHomeDeviceHandler.class));
+        handler.updateChannels(property, List.of(state(property, 50)), new UpdateChannelResult());
+
+        for (int step = 0; step < 2; step++) {
+            handler.handleCommand(connection, new JsonSmartHomeDevice(), "entity-1", List.of(capabilityWith(property)),
+                    property, IncreaseDecreaseType.INCREASE);
+        }
+
+        verify(connection).smartHomeCommand("entity-1", action, Map.of(property, expected));
+    }
+
+    @ParameterizedTest
+    @MethodSource("twoSteps")
+    void stepWithoutAKnownValueSendsNothing(Function<SmartHomeDeviceHandler, InterfaceHandler> creator, String property)
+            throws Exception {
+        Connection connection = mock(Connection.class);
+        InterfaceHandler handler = creator.apply(mock(SmartHomeDeviceHandler.class));
+
+        assertFalse(handler.handleCommand(connection, new JsonSmartHomeDevice(), "entity-1",
+                List.of(capabilityWith(property)), property, IncreaseDecreaseType.INCREASE));
+
+        verifyNoInteractions(connection);
     }
 
     private static JsonObject state(String property, int value) {

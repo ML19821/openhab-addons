@@ -113,6 +113,12 @@ public class SmartHomeDeviceHandler extends BaseThingHandler {
         Map<String, List<JsonSmartHomeCapability>> capabilities = getCapabilities(accountHandler, smartHomeBaseDevice);
 
         ThingBuilder thingBuilder = editThing();
+        if (thing.getChannels().stream().anyMatch(SmartHomeDeviceHandler::hasWrongHumidityTags)) {
+            // an update instruction would reset the label
+            thingBuilder.withChannels(
+                    thing.getChannels().stream().map(SmartHomeDeviceHandler::withCorrectHumidityTags).toList());
+            changed = true;
+        }
 
         for (Map.Entry<String, List<JsonSmartHomeCapability>> capability : capabilities.entrySet()) {
             String interfaceName = capability.getKey();
@@ -140,11 +146,6 @@ public class SmartHomeDeviceHandler extends BaseThingHandler {
                     Channel channel = thing.getChannel(channelUID);
                     if (channel == null || !channelInfo.channelTypeUID.equals(channel.getChannelTypeUID())) {
                         channel = addChannelToDevice(thingBuilder, callback, channelInfo);
-                        changed = true;
-                    } else if (hasWrongHumidityTags(channel)) {
-                        // an update instruction would reset the label
-                        channel = ChannelBuilder.create(channel).withDefaultTags(HUMIDITY_TAGS).build();
-                        thingBuilder.withoutChannel(channelUID).withChannel(channel);
                         changed = true;
                     }
 
@@ -214,6 +215,11 @@ public class SmartHomeDeviceHandler extends BaseThingHandler {
     private static boolean hasWrongHumidityTags(Channel channel) {
         return CHANNEL_TYPE_AIR_QUALITY_HUMIDITY.equals(channel.getChannelTypeUID())
                 && WRONG_HUMIDITY_TAGS.equals(channel.getDefaultTags());
+    }
+
+    private static Channel withCorrectHumidityTags(Channel channel) {
+        return hasWrongHumidityTags(channel) ? ChannelBuilder.create(channel).withDefaultTags(HUMIDITY_TAGS).build()
+                : channel;
     }
 
     private Channel addChannelToDevice(ThingBuilder thingBuilder, ThingHandlerCallback callback,

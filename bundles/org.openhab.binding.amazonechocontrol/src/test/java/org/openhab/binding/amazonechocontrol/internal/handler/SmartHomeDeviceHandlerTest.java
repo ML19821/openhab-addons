@@ -14,7 +14,6 @@ package org.openhab.binding.amazonechocontrol.internal.handler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -29,18 +28,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.openhab.binding.amazonechocontrol.internal.AmazonEchoControlCommandDescriptionProvider;
 import org.openhab.binding.amazonechocontrol.internal.AmazonEchoControlStateDescriptionProvider;
-import org.openhab.binding.amazonechocontrol.internal.dto.smarthome.JsonSmartHomeCapability;
-import org.openhab.binding.amazonechocontrol.internal.dto.smarthome.JsonSmartHomeCapability.Properties;
-import org.openhab.binding.amazonechocontrol.internal.dto.smarthome.JsonSmartHomeCapability.Properties.Property;
 import org.openhab.binding.amazonechocontrol.internal.dto.smarthome.JsonSmartHomeDevice;
-import org.openhab.binding.amazonechocontrol.internal.smarthome.HandlerHumiditySensor;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.Channel;
@@ -59,16 +58,25 @@ import com.google.gson.Gson;
  * @author Martin Littkovsky - Initial contribution
  */
 @NonNullByDefault
-@SuppressWarnings("null")
 class SmartHomeDeviceHandlerTest {
     private static final ThingUID ACCOUNT = new ThingUID(THING_TYPE_ACCOUNT, "account");
     private static final ThingUID SENSOR = new ThingUID(THING_TYPE_SMART_HOME_DEVICE, ACCOUNT, "sensor");
-    private static final ChannelUID HUMIDITY = new ChannelUID(SENSOR, "relativeHumidity");
 
+    private static final String HUMIDITY_SENSOR = """
+            {interfaceName: Alexa.HumiditySensor, properties: {supported: [{name: relativeHumidity}]}}
+            """;
+    private static final String AIR_QUALITY_MONITOR = """
+            {interfaceName: Alexa.RangeController, instance: '4', properties: {supported: [{name: rangeValue}]},
+             resources: {friendlyNames: [{'@type': asset, value: {assetId: Alexa.AirQuality.Humidity}}]}}
+            """;
+
+    @SuppressWarnings("null")
     private final AccountHandler accountHandler = mock(AccountHandler.class);
+    @SuppressWarnings("null")
     private final ThingHandlerCallback callback = mock(ThingHandlerCallback.class);
 
     @BeforeEach
+    @SuppressWarnings("null")
     void setUpAccount() {
         Bridge account = mock(Bridge.class);
         when(account.getUID()).thenReturn(ACCOUNT);
@@ -79,22 +87,30 @@ class SmartHomeDeviceHandlerTest {
 
     @Test
     void theThingIsRecognizedByItsAccountAndId() {
-        Thing thing = sensorWith(humidityTagged("Humidity"));
+        Thing thing = sensorWith(humidityTagged("relativeHumidity", "Humidity"));
 
         handlerOf(thing).initialize();
 
         assertEquals("account:AAA_sensor", thing.getProperties().get(DEVICE_PROPERTY_UNIQUE_ID));
     }
 
-    @Test
-    void theWrongHumidityTagIsReplacedAndTheRestIsKept() {
-        SmartHomeDeviceHandler handler = handlerOf(sensorWith(humidityTagged("Temperature")));
+    static Stream<Arguments> humidityChannels() {
+        return Stream.of(Arguments.of("relativeHumidity", deviceWith(HUMIDITY_SENSOR)),
+                Arguments.of("humidity", deviceWith(AIR_QUALITY_MONITOR)));
+    }
 
-        handler.setDeviceAndUpdateThingState(accountHandler, humiditySensor());
+    @ParameterizedTest
+    @MethodSource("humidityChannels")
+    @SuppressWarnings("null")
+    void theWrongHumidityTagIsReplacedOnceAndTheRestIsKept(String channelId, JsonSmartHomeDevice device) {
+        SmartHomeDeviceHandler handler = handlerOf(sensorWith(humidityTagged(channelId, "Temperature")));
+
+        handler.setDeviceAndUpdateThingState(accountHandler, device);
+        handler.setDeviceAndUpdateThingState(accountHandler, device);
 
         ArgumentCaptor<Thing> updated = ArgumentCaptor.forClass(Thing.class);
-        verify(callback, atLeastOnce()).thingUpdated(updated.capture());
-        Channel channel = Objects.requireNonNull(updated.getValue().getChannel(HUMIDITY));
+        verify(callback).thingUpdated(updated.capture());
+        Channel channel = Objects.requireNonNull(updated.getValue().getChannel(channelId));
         assertEquals(Set.of("Measurement", "Humidity"), channel.getDefaultTags());
         assertEquals("Bathroom", channel.getLabel());
         assertEquals("Above the tub", channel.getDescription());
@@ -103,6 +119,36 @@ class SmartHomeDeviceHandlerTest {
         verify(callback, never()).createChannelBuilder(any(), any());
     }
 
+    @Test
+    @SuppressWarnings("null")
+    void theCorrectedChannelKeepsItsPosition() {
+        Thing thing = sensorWith(humidityTagged("relativeHumidity", "Temperature"),
+                humidityTagged("humidity", "Humidity"));
+
+        handlerOf(thing).setDeviceAndUpdateThingState(accountHandler,
+                deviceWith(HUMIDITY_SENSOR + ", " + AIR_QUALITY_MONITOR));
+
+        ArgumentCaptor<Thing> updated = ArgumentCaptor.forClass(Thing.class);
+        verify(callback).thingUpdated(updated.capture());
+        assertEquals(List.of("relativeHumidity", "humidity"),
+                updated.getValue().getChannels().stream().map(channel -> channel.getUID().getId()).toList());
+    }
+
+    @Test
+    @SuppressWarnings("null")
+    void otherHumidityTagsAreKept() {
+        Thing thing = sensorWith(humidityTagged("relativeHumidity", "Moisture"));
+        SmartHomeDeviceHandler handler = handlerOf(thing);
+
+        handler.setDeviceAndUpdateThingState(accountHandler, deviceWith(HUMIDITY_SENSOR));
+
+        ArgumentCaptor<Thing> updated = ArgumentCaptor.forClass(Thing.class);
+        verify(callback).thingUpdated(updated.capture());
+        assertEquals(Set.of("Measurement", "Moisture"),
+                Objects.requireNonNull(updated.getValue().getChannel("relativeHumidity")).getDefaultTags());
+    }
+
+    @SuppressWarnings("null")
     private SmartHomeDeviceHandler handlerOf(Thing thing) {
         SmartHomeDeviceHandler handler = new SmartHomeDeviceHandler(thing, new Gson(),
                 mock(AmazonEchoControlCommandDescriptionProvider.class),
@@ -111,30 +157,22 @@ class SmartHomeDeviceHandlerTest {
         return handler;
     }
 
-    private static Thing sensorWith(Channel channel) {
+    private static Thing sensorWith(Channel... channels) {
         return ThingBuilder.create(THING_TYPE_SMART_HOME_DEVICE, SENSOR).withBridge(ACCOUNT)
-                .withConfiguration(new Configuration(Map.of(DEVICE_PROPERTY_ID, "AAA_sensor"))).withChannel(channel)
+                .withConfiguration(new Configuration(Map.of(DEVICE_PROPERTY_ID, "AAA_sensor"))).withChannels(channels)
                 .build();
     }
 
-    private static Channel humidityTagged(String property) {
-        return ChannelBuilder.create(HUMIDITY, "Number:Dimensionless").withType(CHANNEL_TYPE_AIR_QUALITY_HUMIDITY)
-                .withLabel("Bathroom").withDescription("Above the tub").withProperties(Map.of("key", "value"))
+    private static Channel humidityTagged(String channelId, String property) {
+        return ChannelBuilder.create(new ChannelUID(SENSOR, channelId), "Number:Dimensionless")
+                .withType(CHANNEL_TYPE_AIR_QUALITY_HUMIDITY).withLabel("Bathroom").withDescription("Above the tub")
+                .withProperties(Map.of("key", "value"))
                 .withConfiguration(new Configuration(Map.of("option", "setting")))
                 .withDefaultTags(Set.of("Measurement", property)).build();
     }
 
-    private static JsonSmartHomeDevice humiditySensor() {
-        Property property = new Property();
-        property.name = "relativeHumidity";
-        Properties properties = new Properties();
-        properties.supported = List.of(property);
-        JsonSmartHomeCapability humidity = new JsonSmartHomeCapability();
-        humidity.interfaceName = HandlerHumiditySensor.INTERFACE;
-        humidity.properties = properties;
-        JsonSmartHomeDevice device = new JsonSmartHomeDevice();
-        device.applianceId = "AAA_sensor";
-        device.capabilities = List.of(humidity);
-        return device;
+    private static JsonSmartHomeDevice deviceWith(String capability) {
+        return Objects.requireNonNull(new Gson()
+                .fromJson("{applianceId: AAA_sensor, capabilities: [" + capability + "]}", JsonSmartHomeDevice.class));
     }
 }

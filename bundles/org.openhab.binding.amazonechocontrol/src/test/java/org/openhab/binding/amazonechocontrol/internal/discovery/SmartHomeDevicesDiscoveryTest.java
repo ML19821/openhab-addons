@@ -54,7 +54,7 @@ class SmartHomeDevicesDiscoveryTest {
     }
 
     @Test
-    void sameDeviceOfTwoAccountsIsDiscoveredTwice() {
+    void sameDeviceOfTwoAccountsHasDifferentRepresentationValues() {
         assertNotEquals(representationValue(discoverLampOf("first")), representationValue(discoverLampOf("second")));
     }
 

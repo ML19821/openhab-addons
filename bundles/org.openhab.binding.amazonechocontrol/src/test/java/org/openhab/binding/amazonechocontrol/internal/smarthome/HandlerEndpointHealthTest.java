@@ -12,7 +12,9 @@
  */
 package org.openhab.binding.amazonechocontrol.internal.smarthome;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -28,6 +30,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.openhab.binding.amazonechocontrol.internal.handler.SmartHomeDeviceHandler;
 import org.openhab.binding.amazonechocontrol.internal.smarthome.InterfaceHandler.UpdateChannelResult;
 import org.openhab.core.library.types.OnOffType;
+import org.openhab.core.library.types.QuantityType;
+import org.openhab.core.library.unit.Units;
 import org.openhab.core.test.java.JavaTest;
 import org.openhab.core.types.UnDefType;
 
@@ -74,12 +78,28 @@ class HandlerEndpointHealthTest extends JavaTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = { "UNKNOWN", "SOMETHING_NEW" })
+    @ValueSource(strings = { "{health: {state: UNKNOWN}}", "{health: {state: SOMETHING_NEW}}", "{health: {}}",
+            "{health: null, levelPercentage: null}" })
     @SuppressWarnings("null")
-    void lowBatteryIsUndefinedWithoutKnownStateAndLevel(String state) {
-        reportBattery("{health: {state: " + state + "}}");
+    void lowBatteryIsUndefinedWithoutKnownStateAndLevel(String battery) {
+        reportBattery(battery);
 
         verify(deviceHandler).updateState("lowBattery", UnDefType.UNDEF);
+    }
+
+    @Test
+    @SuppressWarnings("null")
+    void aMissingBatteryValueChangesNothing() {
+        reportBattery("null");
+
+        verify(deviceHandler, never()).updateState(any(), any());
+    }
+
+    @Test
+    void theBatteryLevelIsReportedInPercent() {
+        reportBattery("{health: {state: OK}, levelPercentage: 80}");
+
+        verify(deviceHandler).updateState("batteryLevel", new QuantityType<>(80, Units.PERCENT));
     }
 
     @ParameterizedTest
