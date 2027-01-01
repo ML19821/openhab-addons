@@ -286,8 +286,9 @@ public class ConnectionSmartHomeStateTest {
     public void testADeviceQueryWithErrorsInTheAnswerIsNotAccepted() {
         assertThat(GraphQlSmartHome.isDeviceQueryAccepted(
                 json("{\"data\":{\"requestEndpointQualityOfService\":{\"errors\":null}}}")), is(true));
-        assertThat(GraphQlSmartHome.isDeviceQueryAccepted(
-                json("{\"data\":{\"requestEndpointQualityOfService\":{\"errors\":[{\"message\":\"refused\"}]}}}")),
+        assertThat(
+                GraphQlSmartHome.isDeviceQueryAccepted(json(
+                        "{\"data\":{\"requestEndpointQualityOfService\":{\"errors\":[{\"message\":\"refused\"}]}}}")),
                 is(false));
         assertThat(GraphQlSmartHome.isDeviceQueryAccepted(json("{\"errors\":[{\"message\":\"refused\"}]}")), is(false));
     }
