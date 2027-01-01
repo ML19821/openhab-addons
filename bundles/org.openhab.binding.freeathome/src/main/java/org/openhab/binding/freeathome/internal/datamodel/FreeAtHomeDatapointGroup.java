@@ -19,6 +19,7 @@ import org.openhab.binding.freeathome.internal.util.FreeAtHomeGeneralException;
 import org.openhab.binding.freeathome.internal.util.PidTranslationUtils;
 import org.openhab.binding.freeathome.internal.valuestateconverter.BinaryValueStateConverter;
 import org.openhab.binding.freeathome.internal.valuestateconverter.BooleanValueStateConverter;
+import org.openhab.binding.freeathome.internal.valuestateconverter.ColorTemperatureValueStateConverter;
 import org.openhab.binding.freeathome.internal.valuestateconverter.DecimalValueStateConverter;
 import org.openhab.binding.freeathome.internal.valuestateconverter.ShuttercontrolValueStateConverter;
 import org.openhab.binding.freeathome.internal.valuestateconverter.ValueStateConverter;
@@ -48,10 +49,13 @@ public class FreeAtHomeDatapointGroup {
     private DatapointGroupDirection datapointGroupDirection;
     private int pairingId;
     private boolean eventOutput;
+    private boolean virtualDevice;
+    private boolean stopAndStepGroup;
 
     private String functionString = "";
     private @Nullable FreeAtHomeDatapoint inputDatapoint;
     private @Nullable FreeAtHomeDatapoint outputDatapoint;
+    private @Nullable FreeAtHomeDatapoint stopDatapoint;
     private @Nullable ValueStateConverter maskedOutputConverter;
 
     FreeAtHomeDatapointGroup() {
@@ -125,7 +129,23 @@ public class FreeAtHomeDatapointGroup {
         return found;
     }
 
+    void addStopInputToGroup(int neededPairingId, String channelId, JsonObject jsonObjectOfChannel) {
+        FreeAtHomeDatapoint newDatapoint = new FreeAtHomeDatapoint();
+
+        if (inputDatapoint != null && newDatapoint.searchForDatapoint(DatapointDirection.INPUT, neededPairingId,
+                channelId, jsonObjectOfChannel) != DatapointDirection.UNKNOWN) {
+            stopDatapoint = newDatapoint;
+        }
+    }
+
+    void useInputAsStopInput() {
+        stopDatapoint = inputDatapoint;
+        stopAndStepGroup = true;
+    }
+
     public void applyChangesForVirtualDevice() {
+        virtualDevice = true;
+
         // after the swap below an eco command would write into the state indication of the virtual device
         if (maskedOutputConverter != null) {
             outputDatapoint = null;
@@ -139,6 +159,7 @@ public class FreeAtHomeDatapointGroup {
 
         inputDatapoint = outputDatapoint;
         outputDatapoint = localDatapoint;
+        stopDatapoint = null;
 
         if (inputDatapoint != null && outputDatapoint != null) {
             datapointGroupDirection = DatapointGroupDirection.INPUTOUTPUT;
@@ -165,11 +186,23 @@ public class FreeAtHomeDatapointGroup {
         return outputDatapoint;
     }
 
+    /** Returns the datapoint that stops the blind, if there is one. */
+    public @Nullable FreeAtHomeDatapoint getStopDatapoint() {
+        return stopDatapoint;
+    }
+
+    public boolean isStopAndStepGroup() {
+        return stopAndStepGroup;
+    }
+
     public @Nullable FreeAtHomeDatapoint getRefreshDatapoint() {
         if (datapointGroupDirection == DatapointGroupDirection.INPUT) {
             return inputDatapoint;
         }
-        return eventOutput ? null : outputDatapoint;
+        if (eventOutput) {
+            return null;
+        }
+        return virtualDevice && inputDatapoint != null ? inputDatapoint : outputDatapoint;
     }
 
     public DatapointGroupDirection getDirection() {
@@ -184,6 +217,10 @@ public class FreeAtHomeDatapointGroup {
     public boolean isInteger() throws FreeAtHomeGeneralException {
         return PidTranslationUtils.PID_VALUETYPE_INTEGER
                 .equals(PidTranslationUtils.getValueTypeForPairingId(String.format("0x%04X", pairingId)));
+    }
+
+    public boolean isColorTemperature() throws FreeAtHomeGeneralException {
+        return PidTranslationUtils.PID_VALUETYPE_COLORTEMPERATURE.equals(getValueType());
     }
 
     public boolean isReadOnly() {
@@ -256,6 +293,9 @@ public class FreeAtHomeDatapointGroup {
             case PidTranslationUtils.PID_VALUETYPE_SHUTTERMOVEMENT:
                 valueStateConverter = new ShuttercontrolValueStateConverter();
                 break;
+            case PidTranslationUtils.PID_VALUETYPE_COLORTEMPERATURE:
+                valueStateConverter = new ColorTemperatureValueStateConverter();
+                break;
             default:
                 valueStateConverter = new DecimalValueStateConverter();
                 logger.debug("Value converter not found for PairingID {} - using default",
@@ -281,6 +321,9 @@ public class FreeAtHomeDatapointGroup {
                 break;
             case PidTranslationUtils.PID_VALUETYPE_SHUTTERMOVEMENT:
                 itemTypeString = CoreItemFactory.ROLLERSHUTTER;
+                break;
+            case PidTranslationUtils.PID_VALUETYPE_COLORTEMPERATURE:
+                itemTypeString = CoreItemFactory.DIMMER;
                 break;
             default:
                 itemTypeString = CoreItemFactory.NUMBER;
